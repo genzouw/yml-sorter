@@ -1,16 +1,29 @@
 #! /usr/bin/env node
 
-const yaml = require('js-yaml');
+const YAML = require('yaml');
 const fs = require('node:fs');
+const { isDeepStrictEqual } = require('node:util');
+
+// 値の検証で、別名とマージキーを展開した後に比べるノードの数の上限。
+// toJS で値を作る時間と、isDeepStrictEqual で比べる時間は、展開した後のノードの数に比例する。
+// yaml の toJS の上限（maxAliasCount）は、別名を使う回数から見積もるため、別名が大きな値を指す入力では
+// 時間を抑えられず、共通の設定をマージキーで重ねたファイル（GitLab CI のジョブのテンプレートなど）では
+// 早く止まりすぎる。そのため、yaml の上限は外し、展開する前に数えたノードの数で止める
+const MAX_EXPANDED_NODES = 10_000_000;
+
+// プレーン・シングルクォート・ダブルクォートのスカラーのトークンの種類（keepScalarSource）
+const FLOW_SCALAR_TOKENS = new Set([
+  'scalar',
+  'single-quoted-scalar',
+  'double-quoted-scalar',
+]);
 
 // Sorts the keys of the given yml file and writes the result back (or prints it
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
 function sortYamlFile(argv) {
   try {
-    const doc = yaml.load(fs.readFileSync(argv.input, 'utf8'));
-
-    const sorted = yaml.dump(doc, { sortKeys: true, indent: argv.indent });
+    const sorted = sortYaml(fs.readFileSync(argv.input, 'utf8'), argv.indent);
 
     if (argv['dry-run']) {
       console.log(sorted);
@@ -26,6 +39,264 @@ function sortYamlFile(argv) {
   } catch (error) {
     console.error(error);
   }
+}
+
+// マッピングのキーの順序だけを変えた YAML のテキストを返す。
+// 値を読み込んで書き出し直すと、コメントや値の表記（3.10、0755 など）が失われるため、
+// 構文木のマッピングの要素だけを並べ替えて書き出す
+function sortYaml(source, indent) {
+  // failsafe スキーマで読むと、スカラーは書かれた文字列のまま扱われ、3.10 や 0755 が数として書き直されない。
+  // このスキーマでは 1 と "1" のように別のキーが同じ文字列になるため、ここでは重複を許し、
+  // 本当の重複キーは assertSameValues の読み込みでエラーにする。
+  // keepSourceTokens は、コメントが親のキーの行にあるかを見分けるため（keepNestedComments）と、
+  // スカラーを書かれたテキストのまま書き出すため（keepScalarSource）に使う
+  const doc = YAML.parseDocument(source, {
+    schema: 'failsafe',
+    uniqueKeys: false,
+    keepSourceTokens: true,
+    customTags: keepScalarSource,
+  });
+  if (doc.errors.length > 0) {
+    const [error] = doc.errors;
+    throw error.code === 'MULTIPLE_DOCS'
+      ? new Error('the input has more than one YAML document')
+      : error;
+  }
+  if (doc.contents === null) {
+    throw new Error('the input has no YAML document');
+  }
+
+  const first = firstKey(doc.contents);
+  keepNestedComments(doc);
+  YAML.visit(doc, { Map: (_, map) => sortItems(map) });
+  keepLeadingComment(doc, first);
+  keepSeqItemComments(doc);
+
+  // 並べ替えで別名（*name）がアンカー（&name）より前に来ると、toString が例外を投げる
+  const sorted = doc.toString({
+    indent,
+    lineWidth: 0,
+    flowCollectionPadding: false,
+  });
+  assertSameValues(source, sorted);
+  return sorted;
+}
+
+// 1 行で書かれたスカラーは、書かれたテキストのまま書き出す。yaml はスカラーを値と書き方の種類から書き出し直すため、
+// ダブルクォートのエスケープ（"\u200b" など）が文字そのものになり、見えない文字が画面で見えなくなる。
+// 複数行のスカラーは、--indent でインデントが変わると書かれたテキストのままでは読めなくなるため、yaml に書き出させる。
+// failsafe スキーマでは、すべてのスカラーを str タグで書き出す
+function keepScalarSource(tags) {
+  return tags.map((tag) =>
+    tag.tag === 'tag:yaml.org,2002:str'
+      ? {
+          ...tag,
+          stringify: (item, ...rest) =>
+            scalarSource(item) ?? tag.stringify(item, ...rest),
+        }
+      : tag,
+  );
+}
+
+// 1 行で書かれたプレーン・引用符付きのスカラーなら、書かれたテキストを返す
+function scalarSource(item) {
+  const token = item.srcToken;
+  return FLOW_SCALAR_TOKENS.has(token?.type) && !token.source.includes('\n')
+    ? token.source
+    : undefined;
+}
+
+// ファイルの先頭のコメントは、ファイル全体の説明（ライセンスやエディタの設定など）であることが多いため、
+// 先頭に残す。空行で区切られていない先頭のコメントは最初のキー（key）のコメントとして読まれ、
+// そのままではキーと一緒に移動する。
+// 並べ替えても最初のキーが変わらないときは、コメントはそのキーの上に残るため、付け替えない。
+// 付け替えると後に空行が入り、前回の並べ替えで先頭に来たキーのコメントが、ファイルの説明に変わる。
+// 最上位がマッピングでないときや空のときは、key も並べ替えの後の最初のキーも undefined で、最初の条件で返る
+function keepLeadingComment(doc, key) {
+  if (
+    firstKey(doc.contents) === key ||
+    doc.commentBefore ||
+    !key.commentBefore
+  ) {
+    return;
+  }
+
+  doc.commentBefore = key.commentBefore;
+  key.commentBefore = undefined;
+}
+
+// シーケンスの要素のマッピングでは、yaml は最初のキーの上のコメントを - の行に書き（- # コメント）、
+// 読むときは - の行のコメントを要素のコメントとして - の行の上に書く。そのため、並べ替えで先頭に来たキーの
+// コメントは、もう一度並べ替えると位置が変わる。2 回目と同じ形になるよう、初めから要素のコメントにする
+function keepSeqItemComments(doc) {
+  YAML.visit(doc, {
+    Seq: (_, seq) => {
+      if (!seq.flow) {
+        seq.items.filter(isBlockMap).forEach(moveFirstKeyComment);
+      }
+    },
+  });
+}
+
+// マッピングの最初のキーの上のコメントを、マッピング自体のコメントの後ろに移す
+function moveFirstKeyComment(map) {
+  const key = map.items[0]?.key;
+  if (key?.commentBefore) {
+    map.commentBefore = [map.commentBefore, key.commentBefore]
+      .filter(Boolean)
+      .join('\n');
+    key.commentBefore = undefined;
+  }
+}
+
+// フロー（{...}）でないマッピングか
+function isBlockMap(node) {
+  return YAML.isMap(node) && !node.flow;
+}
+
+// 最上位がマッピングのとき、その最初のキーのノードを返す
+function firstKey(node) {
+  return YAML.isMap(node) ? node.items[0]?.key : undefined;
+}
+
+// キーの値が入れ子のマッピングのとき、親のキーの行末のコメント（a: # コメント）と、最初のキーの上のコメントは、
+// どちらもマッピング自体のコメントとして読まれ、並べ替えてもマッピングの先頭に残る。
+// 行末のコメントは親のキーに、上のコメントは最初のキーに付け直し、それぞれのキーと一緒に移動させる
+function keepNestedComments(doc) {
+  YAML.visit(doc, {
+    Pair: (_, pair) => {
+      const map = pair.value;
+      if (isBlockMap(map) && map.commentBefore) {
+        moveMapComment(pair, map);
+      }
+    },
+  });
+}
+
+// マッピングのコメントは、コメントを 1 行ずつ改行でつないだもので、空行を空の行として含む。
+// 親のキーの行にコメントがあれば、それが先頭の行になる
+function moveMapComment(pair, map) {
+  const lines = map.commentBefore.split('\n');
+  if (hasLineComment(pair.srcToken.sep)) {
+    pair.key.comment = lines.shift();
+  }
+  const above = lines.join('\n');
+  if (above) {
+    const { key } = map.items[0];
+    key.commentBefore = [above, key.commentBefore].filter(Boolean).join('\n');
+  }
+  map.commentBefore = undefined;
+}
+
+// キーの後ろのトークンのうち、最初の改行より前（親のキーの行）にコメントがあるか
+function hasLineComment(sep) {
+  const newline = sep.findIndex((token) => token.type === 'newline');
+  return sep.slice(0, newline).some((token) => token.type === 'comment');
+}
+
+// キーの文字列の UTF-16 コード単位の順（従来の js-yaml の sortKeys と同じ順）に並べ替える。
+// Array.prototype.sort は安定ソートのため、同じ文字列のキーは元の順に残る
+function sortItems(map) {
+  map.items.sort((a, b) => {
+    const left = keyText(a.key);
+    const right = keyText(b.key);
+    if (left === right) {
+      return 0;
+    }
+    return left < right ? -1 : 1;
+  });
+
+  // 前の空行は要素に付いて移動するため、先頭に来た要素からは外す（親のキーの直後に空行を出さない）
+  const { key } = map.items[0] ?? {};
+  if (YAML.isNode(key)) {
+    key.spaceBefore = false;
+  }
+}
+
+function keyText(key) {
+  return YAML.isScalar(key) ? String(key.value) : String(key);
+}
+
+// 並べ替えの前後で、YAML 1.1（マージキーを解決する）と 1.2 のどちらとして読んでも値が変わらないことを
+// 確かめる。変わる入力（同じ名前のアンカーの再定義など）は、書き出さずにエラーにする
+function assertSameValues(before, after) {
+  for (const version of ['1.1', '1.2']) {
+    if (
+      !isDeepStrictEqual(readValue(before, version), readValue(after, version))
+    ) {
+      throw new Error(
+        `sorting would change the values read as YAML ${version}`,
+      );
+    }
+  }
+}
+
+function readValue(source, version) {
+  // 大きな整数を丸めずに比べるため、整数は BigInt で読む。
+  // マージキーは 1.1 では既定で解決する。1.2 では解決しない（1.2 では << は通常のキーで、値が
+  // マッピングでなくてもよいため）
+  const doc = YAML.parseDocument(source, { version, intAsBigInt: true });
+  try {
+    if (doc.errors.length > 0) {
+      throw doc.errors[0];
+    }
+    if (countExpandedNodes(doc) > MAX_EXPANDED_NODES) {
+      throw new Error(
+        `resolving the aliases would make more than ${MAX_EXPANDED_NODES} nodes`,
+      );
+    }
+    // toJS も、マージキーの値がマッピングでないときなどに例外を投げる
+    return doc.toJS({ maxAliasCount: -1 });
+  } catch (error) {
+    throw new Error(
+      `cannot compare the values read as YAML ${version}: ${error.message}`,
+    );
+  }
+}
+
+// 別名を展開した後のノードの数を、展開せずに数える。数えたノードの結果は覚えて使い回すため、
+// 文書のノードの数に比例する時間で終わる。マージキー（<<: *base）が足すノードは、マージキーの値として
+// 数える別名の展開の数を超えないため、別には数えない
+function countExpandedNodes(doc) {
+  const sources = aliasSources(doc);
+  const sizes = new Map();
+  const count = (node) => {
+    if (YAML.isAlias(node)) {
+      return count(sources.get(node));
+    }
+    if (YAML.isPair(node)) {
+      return count(node.key) + count(node.value);
+    }
+    return YAML.isCollection(node) ? countItems(node) : 1;
+  };
+  const countItems = (collection) => {
+    if (!sizes.has(collection)) {
+      sizes.set(collection, 1); // 自分を参照する別名で数え続けないように、先に仮の値を置く
+      sizes.set(
+        collection,
+        collection.items.reduce((sum, item) => sum + count(item), 1),
+      );
+    }
+    return sizes.get(collection);
+  };
+  return count(doc.contents);
+}
+
+// 別名ごとに、指すノードを返す。別名は、文書でそれより前にある同じ名前のアンカーのうち、最後のものを指す。
+// yaml の Alias.resolve は呼ぶたびに文書全体をたどるため、別名の多い文書では使わない
+function aliasSources(doc) {
+  const anchors = new Map();
+  const sources = new Map();
+  YAML.visit(doc, {
+    Node: (_, node) => {
+      if (YAML.isAlias(node)) {
+        sources.set(node, anchors.get(node.source));
+      } else if (node.anchor) {
+        anchors.set(node.anchor, node);
+      }
+    },
+  });
+  return sources;
 }
 
 // yargs v18 is ESM-only, so it must be loaded via dynamic import from this
