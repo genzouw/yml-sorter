@@ -57,6 +57,10 @@ function sortYaml(source, indent) {
   // LF にそろうため、値は変わらない
   const doc = YAML.parseDocument(source.replaceAll('\r\n', '\n'), {
     schema: 'failsafe',
+    // failsafe でも、yaml は既知のタグ（!!binary・!!timestamp など）を値に変換し、yaml の書き方で書き直す
+    // （!!binary は 20 文字ごとに区切り、!!timestamp は UTC に直す）。変換させず、文字列として keepScalarSource で
+    // 書かれたまま書き出す。値の検証（readValue）は既知のタグを変換して比べる
+    resolveKnownTags: false,
     uniqueKeys: false,
     keepSourceTokens: true,
     customTags: keepScalarSource,

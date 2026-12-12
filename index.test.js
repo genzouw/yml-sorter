@@ -353,6 +353,32 @@ zeta: 1 # 行末コメント
     );
   });
 
+  // yaml は既知のタグを値に変換すると、yaml の書き方で書き直す。!!binary は 20 文字ごとに空白で区切り
+  // （| は |- になる）、!!timestamp は UTC に直す
+  test('that values with tags such as !!binary and !!timestamp are kept', () => {
+    const base64 = 'aGVsbG8gd29ybGQgdGhpcyBpcyBhIGxvbmdlciBzdHJpbmc=';
+    const input = writeInput(
+      'tags.yml',
+      `ts: !!timestamp 2001-12-14t21:59:43.10-05:00
+block: !!binary |
+  ${base64}
+  ${base64}
+bin: !!binary ${base64}
+a: 1
+`,
+    );
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(`a: 1
+bin: !!binary ${base64}
+block: !!binary |
+  ${base64}
+  ${base64}
+ts: !!timestamp 2001-12-14t21:59:43.10-05:00
+`);
+  });
+
   // yaml はエスケープを文字そのものにして書き出す。\u200b などは画面で見えなくなる
   test('that escapes in a double-quoted string are kept', () => {
     const input = writeInput(
