@@ -320,6 +320,34 @@ describe('failure', () => {
     );
   });
 
+  // ディレクトリは open に成功して read で失敗するため、エラーの message にパスが入らない
+  test('that a directory as input exits with 1 and names it', () => {
+    const result = run(['--input', tmpDir]);
+
+    expectFailure(
+      result,
+      `${tmpDir}: EISDIR: illegal operation on a directory, read`,
+    );
+  });
+
+  // /dev/full は open に成功して write が ENOSPC で失敗するため、エラーの message にパスが入らない。
+  // /dev/full が無い環境（macOS など）では実行しない
+  const testWithDevFull = fs.existsSync('/dev/full') ? test : test.skip;
+
+  testWithDevFull('that a failed write names the output file', () => {
+    const result = run([
+      '--input',
+      `${tmpDir}/simple.yml`,
+      '--output',
+      '/dev/full',
+    ]);
+
+    expectFailure(result, '/dev/full: ENOSPC: no space left on device, write');
+    expect(fs.readFileSync(`${tmpDir}/simple.yml`, 'utf-8')).toBe(
+      fs.readFileSync(`${examplesDir}/simple.yml`, 'utf-8'),
+    );
+  });
+
   test('that multiple documents exit with 1', () => {
     const content = 'b: 1\na: 2\n---\nd: 3\nc: 4\n';
     const input = writeInput('multi.yml', content);
