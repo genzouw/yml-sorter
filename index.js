@@ -110,12 +110,13 @@ function scalarSource(item) {
 // 先頭に残す。空行で区切られていない先頭のコメントは最初のキー（key）のコメントとして読まれ、
 // そのままではキーと一緒に移動する。
 // 並べ替えても最初のキーが変わらないときは、コメントはそのキーの上に残るため、付け替えない。
-// 付け替えると後に空行が入り、前回の並べ替えで先頭に来たキーのコメントが、ファイルの説明に変わる
+// 付け替えると後に空行が入り、前回の並べ替えで先頭に来たキーのコメントが、ファイルの説明に変わる。
+// 最上位がマッピングでないときや空のときは、key も並べ替えの後の最初のキーも undefined で、最初の条件で返る
 function keepLeadingComment(doc, key) {
   if (
+    firstKey(doc.contents) === key ||
     doc.commentBefore ||
-    !key?.commentBefore ||
-    firstKey(doc.contents) === key
+    !key.commentBefore
   ) {
     return;
   }
@@ -130,21 +131,27 @@ function keepLeadingComment(doc, key) {
 function keepSeqItemComments(doc) {
   YAML.visit(doc, {
     Seq: (_, seq) => {
-      if (seq.flow) {
-        return;
-      }
-      for (const item of seq.items) {
-        const key =
-          YAML.isMap(item) && !item.flow ? item.items[0]?.key : undefined;
-        if (YAML.isNode(key) && key.commentBefore) {
-          item.commentBefore = [item.commentBefore, key.commentBefore]
-            .filter(Boolean)
-            .join('\n');
-          key.commentBefore = undefined;
-        }
+      if (!seq.flow) {
+        seq.items.filter(isBlockMap).forEach(moveFirstKeyComment);
       }
     },
   });
+}
+
+// マッピングの最初のキーの上のコメントを、マッピング自体のコメントの後ろに移す
+function moveFirstKeyComment(map) {
+  const key = map.items[0]?.key;
+  if (key?.commentBefore) {
+    map.commentBefore = [map.commentBefore, key.commentBefore]
+      .filter(Boolean)
+      .join('\n');
+    key.commentBefore = undefined;
+  }
+}
+
+// フロー（{...}）でないマッピングか
+function isBlockMap(node) {
+  return YAML.isMap(node) && !node.flow;
 }
 
 // 最上位がマッピングのとき、その最初のキーのノードを返す
@@ -159,7 +166,7 @@ function keepNestedComments(doc) {
   YAML.visit(doc, {
     Pair: (_, pair) => {
       const map = pair.value;
-      if (YAML.isMap(map) && !map.flow && map.commentBefore) {
+      if (isBlockMap(map) && map.commentBefore) {
         moveMapComment(pair, map);
       }
     },
