@@ -574,6 +574,68 @@ jobs:
     expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
   });
 
+  // yaml は、値を書かないキー（b:）の後の行のコメントと空行を、b の空の値に付けて読む。
+  // b の下にインデントしたコメントは b に残し、それ以外は値を書いたキーの後と同じ位置に付け直す
+  test.each([
+    [
+      'a comment moves with the next key in a nested mapping',
+      'on:\n  workflow_dispatch:\n  # nightly\n  schedule:\n    - cron: "0 0 * * *"\n  push:\n',
+      'on:\n  push:\n  # nightly\n  schedule:\n    - cron: "0 0 * * *"\n  workflow_dispatch:\n',
+    ],
+    [
+      'a comment moves with the next key at the top level',
+      'b:\n# about c\nc: 1\na: 2\n',
+      'a: 2\nb:\n# about c\nc: 1\n',
+    ],
+    [
+      // # だけの行も、空行にせずコメントとして残す
+      'an empty comment moves with the next key',
+      'b:\n#\nc: 1\na: 2\n',
+      'a: 2\nb:\n#\nc: 1\n',
+    ],
+    [
+      'a comment moves with the next key of the parent mapping',
+      'a: 0\non:\n  workflow_dispatch:\n# about jobs\njobs:\n  b: 1\n',
+      'a: 0\n# about jobs\njobs:\n  b: 1\non:\n  workflow_dispatch:\n',
+    ],
+    [
+      // 次の要素がシーケンスのスカラーでも、その要素の上に残す（後ろのキー a には付けない）
+      'a comment stays above the next item of a sequence',
+      'z:\n  - b:\n  # about second\n  - second\na: 1\n',
+      'a: 1\nz:\n  - b:\n  # about second\n  - second\n',
+    ],
+    [
+      'comments indented below the key stay with the key',
+      'b:\n  # inputs:\n  #   debug: true\nc: 1\na: 2\n',
+      'a: 2\nb:\n  # inputs:\n  #   debug: true\nc: 1\n',
+    ],
+    [
+      // 入れ子のマッピングの最後のキーの後のコメントは、マッピングの末尾に残す（次のキー jobs には付けない）
+      'comments at the end of a nested mapping stay at its end',
+      'on:\n  workflow_dispatch:\n  # schedule:\n  #   - cron: x\njobs:\n  a: 1\n',
+      'jobs:\n  a: 1\non:\n  workflow_dispatch:\n  # schedule:\n  #   - cron: x\n',
+    ],
+    [
+      // 空行は次のキー（bar）と一緒に移動する。zoo の前の空行と重ならない
+      'a blank line moves with the next key',
+      'on:\n  workflow_dispatch:\n\nbar: 1\n\nzoo: 2\nalpha: 0\n',
+      'alpha: 0\n\nbar: 1\non:\n  workflow_dispatch:\n\nzoo: 2\n',
+    ],
+    [
+      'blank lines around a comment move with the next key',
+      'z:\n  b:\n\n# about y\n\ny: 1\na: 0\n',
+      'a: 0\n\n# about y\n\ny: 1\nz:\n  b:\n',
+    ],
+  ])('that after a key without a value, %s', (_, content, sorted) => {
+    const input = writeInput('empty.yml', content);
+
+    runSorter(['--input', input]);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+  });
+
   // 先頭のコメントのうち、最後の空行より後ろは最初のキーと一緒に移動し、それより前は先頭に残って後に空行が入る
   test.each([
     [

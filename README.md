@@ -34,6 +34,8 @@ With love from 42.nl
 
 - Comments.
   A comment above a key moves with the key, and a comment at the end of a line moves with the line.
+  A comment indented below a key without a value, such as settings commented out under `workflow_dispatch:`, stays with the key.
+  A comment after the last key of a nested mapping, indented as the keys of the mapping, stays at the end of the mapping.
   This is also true in a nested mapping: a comment above its first key moves with that key, and a comment at the end of the line of its parent key (`env: # comment`) stays on that line.
   If the nested mapping has an anchor or a tag (`base: &base # comment`), the anchor or the tag is written on the next line, so that the comment stays on the line of the key.
   A comment at the end of a `-` line followed by a mapping (`- # comment`) is written above the `-` line.

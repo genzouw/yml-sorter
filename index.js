@@ -20,6 +20,12 @@ const FLOW_SCALAR_TOKENS = new Set([
   'double-quoted-scalar',
 ]);
 
+// 値を書かないキー（b:）の後のコメントの組（keepCommentsAfterEmptyValues）。b に残すもの、マッピングの末尾に
+// 書くもの、次の要素に付け直すもの
+const KEPT = 0;
+const TRAILING = 1;
+const NEXT = 2;
+
 // Sorts the keys of the given yml file and writes the result back (or prints it
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
@@ -77,6 +83,7 @@ function sortYaml(source, indent) {
 
   const first = firstKey(doc.contents);
   keepNestedComments(doc);
+  keepCommentsAfterEmptyValues(doc);
   YAML.visit(doc, { Map: (_, map) => sortItems(map) });
   keepLeadingComment(doc, first);
   keepSeqItemComments(doc);
@@ -221,6 +228,160 @@ function moveMapComment(pair, map) {
 function hasLineComment(sep) {
   const newline = sep.findIndex((token) => token.type === 'newline');
   return sep.slice(0, newline).some((token) => token.type === 'comment');
+}
+
+// yaml は、値を書かないキー（b:）の後の行のコメントと空行を、b の空の値に付けて読む。コメントは b: の行末か
+// b の下に書かれ、並べ替えると b と一緒に移動する。値を書いたキー（b: 1）の後と同じ位置に付け直す。
+// b の行のコメントと、b より深いインデントのコメント（b の下にコメントアウトした設定など）は b に残す。
+// b が入れ子のマッピングの最後のキーのとき、続く b と同じかより深いインデントのコメントは、マッピングの末尾の
+// コメントにする。それ以外のコメントと空行は、文書で次に来る要素（キーかシーケンスの要素）に付け直す
+function keepCommentsAfterEmptyValues(doc) {
+  let pending;
+  YAML.visit(doc, (key, node, path) => {
+    // b の次に訪れるコレクションの要素が、文書で b の次に書かれた要素。複雑なキー（? の後のマッピング）の
+    // 最後のキーが b のときは、次にペアの値を訪れる。付け直す先が無いため、yaml の読んだとおりに残す
+    if (pending && typeof key === 'number') {
+      moveCommentsAfterEmptyValue(doc, pending, node);
+    }
+    pending = emptyValueWithComment(key, node, path);
+  });
+  if (pending) {
+    moveCommentsAfterEmptyValue(doc, pending);
+  }
+}
+
+// node が、ブロックのマッピングの値を書かないキーの値で、後ろにコメントか空行があれば、マッピングとペアを返す
+function emptyValueWithComment(key, node, path) {
+  const [map, pair] = path.slice(-2);
+  return key === 'value' && isBlockMap(map) && hasCommentOrBlankLine(node)
+    ? { map, pair }
+    : undefined;
+}
+
+// 値を書かないキーの値は、トークンの無い空のスカラーになる
+function hasCommentOrBlankLine(value) {
+  return (
+    YAML.isScalar(value) &&
+    !value.srcToken &&
+    Boolean(value.comment || value.spaceBefore)
+  );
+}
+
+// item は、文書で b の次に書かれた要素。無ければ文書の末尾で、次の要素に付け直すコメントは文書の末尾に書く
+function moveCommentsAfterEmptyValue(doc, { map, pair }, item) {
+  const canTrail = map !== doc.contents && map.items.at(-1) === pair;
+  const comments = splitCommentsAfterEmptyValue(pair.srcToken.sep, canTrail);
+  pair.value.comment = joinComment(comments.kept);
+  pair.value.spaceBefore = false;
+  map.comment = joinComment([...comments.trailing, map.comment]);
+  if (item) {
+    attachBeforeItem(item, comments);
+  } else {
+    doc.comment = joinComment([...comments.next, doc.comment]);
+  }
+}
+
+// 次の要素に付け直すコメントと空行を、要素（キーと値の組ではキー）の上に書く
+function attachBeforeItem(item, { next, blankBeforeNext, newlinesAfter }) {
+  // 最後のコメントの行（コメントが無ければ b の行）の改行から、次の要素までの改行の数。次の要素がキーのときは、
+  // 改行の一部がキーのトークン（start）に入る。2 つ以上なら、間に空行がある
+  const [node, start] = YAML.isPair(item)
+    ? [item.key, item.srcToken.start]
+    : [item, []];
+  const blankAfter = newlinesAfter + leadingNewlines(start) > 1;
+  if (next.length === 0) {
+    node.spaceBefore = blankAfter;
+    return;
+  }
+  node.commentBefore = joinComment([
+    ...next,
+    ...(blankAfter ? [''] : []),
+    node.commentBefore,
+  ]);
+  node.spaceBefore = blankBeforeNext;
+}
+
+// 空の値のトークンのコメントを、b に残すもの（kept）、マッピングの末尾に書くもの（trailing）、次の要素に
+// 付け直すもの（next）に、書かれた順に分ける
+function splitCommentsAfterEmptyValue(sep, canTrail) {
+  const { comments, newlinesAfter } = readComments(sep);
+  const groups = [[], [], []];
+  let group = KEPT;
+  for (const comment of comments) {
+    group = commentGroup(group, comment, canTrail);
+    groups[group].push(comment);
+  }
+  const [kept, trailing, next] = groups;
+  return {
+    kept: commentLines(kept),
+    trailing: commentLines(trailing),
+    next: commentLines(next),
+    blankBeforeNext: next.length > 0 && next[0].newlines > 1,
+    newlinesAfter,
+  };
+}
+
+// 空の値のトークンから、コメントごとに、前の改行の数（newlines）、b のインデントからの深さ（depth）、テキスト
+// （text）を読む。トークンの indent は、その行のインデント（- の後のキーでは - を含む）。
+// newlinesAfter は、最後のコメント（無ければ b の値の位置）の後の改行の数
+function readComments(sep) {
+  const tokens = sep.filter((token) => token.type !== 'space');
+  const indicator = tokens.findIndex((token) => token.type === 'map-value-ind');
+  const keyIndent = tokens[indicator].indent;
+  const comments = [];
+  let newlines = 0;
+  for (const token of tokens.slice(indicator + 1)) {
+    if (token.type === 'comment') {
+      const depth = token.indent - keyIndent;
+      comments.push({ newlines, depth, text: commentText(token) });
+      newlines = 0;
+    } else if (token.type === 'newline') {
+      newlines += 1;
+    }
+  }
+  return { comments, newlinesAfter: newlines };
+}
+
+// yaml と同じく、# だけのコメントは空白 1 文字にする（空の行は空行になるため）
+function commentText(token) {
+  return token.source.slice(1) || ' ';
+}
+
+// コメントの組を返す。組は書かれた順に KEPT・TRAILING・NEXT と進むだけで、戻らない。
+// b の行のコメントと b より深いインデントのコメントは、前のコメントと同じ組にする。それ以外は、b が入れ子の
+// マッピングの最後のキーで（canTrail）、b と同じかより深いインデントなら TRAILING、そうでなければ NEXT にする
+function commentGroup(group, comment, canTrail) {
+  if (isUnderKey(comment)) {
+    return group;
+  }
+  return Math.max(group, canTrail && comment.depth >= 0 ? TRAILING : NEXT);
+}
+
+function isUnderKey({ newlines, depth }) {
+  return newlines === 0 || depth > 0;
+}
+
+// 同じ組のコメントの間の空行は、空の行にする
+function commentLines(comments) {
+  return comments.flatMap(({ newlines, text }, i) =>
+    i > 0 && newlines > 1 ? ['', text] : [text],
+  );
+}
+
+// トークンの先頭に続く改行の数
+function leadingNewlines(tokens) {
+  const end = tokens.findIndex(
+    (token) => token.type !== 'newline' && token.type !== 'space',
+  );
+  return tokens
+    .slice(0, end === -1 ? tokens.length : end)
+    .filter((token) => token.type === 'newline').length;
+}
+
+// コメントを 1 行ずつ改行でつなぐ。undefined の行は除き、行が無ければ undefined を返す
+function joinComment(lines) {
+  const defined = lines.filter((line) => line !== undefined && line !== null);
+  return defined.length > 0 ? defined.join('\n') : undefined;
 }
 
 // キーの文字列の UTF-16 コード単位の順（従来の js-yaml の sortKeys と同じ順）に並べ替える。
