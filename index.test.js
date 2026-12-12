@@ -636,6 +636,73 @@ jobs:
     expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
   });
 
+  // yaml は、値を書いたキーや要素で終わるコレクションの後のコメントを、インデントにかかわらず、最も内側の
+  // コレクションの末尾に付けて読む。値を書かないキーの後も同じく、インデントで持ち主を決めて付け直す
+  test.each([
+    [
+      'a shallower comment moves with the next key after a nested sequence',
+      'on:\n  push:\n    branches: [main]\n    # tags: [v*]\n\n# permissions for all jobs\npermissions:\n  contents: read\njobs:\n  a: 1\n',
+      'jobs:\n  a: 1\non:\n  push:\n    branches: [main]\n    # tags: [v*]\n\n# permissions for all jobs\npermissions:\n  contents: read\n',
+    ],
+    [
+      // 1 回目で x がシーケンスの直後に来ても、2 回目でコメントがシーケンスに取り込まれない
+      'a comment stays above the key that sorting puts after a sequence',
+      'm:\n  - v1\n  # - v2\n\nb:\n# about x\nx: 1\n',
+      'b:\nm:\n  - v1\n  # - v2\n# about x\nx: 1\n',
+    ],
+    [
+      'a comment stays at the end of the parent mapping of a key without a value',
+      'e:\n  x:\n    a:\n    # tail x\n  # tail e\nc: 1\nb: 0\n',
+      'b: 0\nc: 1\ne:\n  x:\n    a:\n    # tail x\n  # tail e\n',
+    ],
+    [
+      'a comment stays at the end of the parent mapping when it is the last',
+      'b: 0\ne:\n  x:\n    a:\n  # tail e\n',
+      'b: 0\ne:\n  x:\n    a:\n  # tail e\n',
+    ],
+    [
+      'a comment moves with the next key of the parent mapping',
+      'z:\n  y:\n    b: 1\n    # tail y\n  # about a\n  a: 2\n',
+      'z:\n  # about a\n  a: 2\n  y:\n    b: 1\n    # tail y\n',
+    ],
+    [
+      'comments are divided between nested collections by indentation',
+      'e:\n  s:\n    - - v\n      # inner\n    # outer\n  # tail e\nc: 1\n',
+      'c: 1\ne:\n  s:\n    - - v\n      # inner\n    # outer\n  # tail e\n',
+    ],
+    [
+      // 親のキーと同じ列に - を書くシーケンスでは、その列のコメントは親のマッピングのもの
+      'a comment at the column of a compact sequence moves with the next key',
+      'm:\n- a:\n# about b\nb: 1\n',
+      '# about b\nb: 1\nm:\n  - a:\n',
+    ],
+    [
+      // 浅いコメントの後の深いコメントは、浅いコメントから離さない
+      'comments after a shallower comment stay with it',
+      'a:\n  x:\n# one\n    # two\nc: 1\nb: 2\n',
+      'a:\n  x:\nb: 2\n# one\n# two\nc: 1\n',
+    ],
+    [
+      'blank lines before and between comments at the end of a mapping are kept',
+      'm:\n  y:\n    b: 1\n\n  # one\n\n  # two\nz: 1\na: 0\n',
+      'a: 0\nm:\n  y:\n    b: 1\n\n  # one\n\n  # two\nz: 1\n',
+    ],
+    [
+      // yaml は文書の末尾のコメントの前に空行を書く。並べ替えるたびに空行が増えないこと
+      'a comment at the end of the file does not gain blank lines',
+      'b: 1\na:\n# end\n',
+      'a:\nb: 1\n\n# end\n',
+    ],
+  ])('that after a nested collection, %s', (_, content, sorted) => {
+    const input = writeInput('collection.yml', content);
+
+    runSorter(['--input', input]);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+  });
+
   // 先頭のコメントのうち、最後の空行より後ろは最初のキーと一緒に移動し、それより前は先頭に残って後に空行が入る
   test.each([
     [

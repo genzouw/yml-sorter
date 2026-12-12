@@ -20,12 +20,6 @@ const FLOW_SCALAR_TOKENS = new Set([
   'double-quoted-scalar',
 ]);
 
-// 値を書かないキー（b:）の後のコメントの組（keepCommentsAfterEmptyValues）。b に残すもの、マッピングの末尾に
-// 書くもの、次の要素に付け直すもの
-const KEPT = 0;
-const TRAILING = 1;
-const NEXT = 2;
-
 // Sorts the keys of the given yml file and writes the result back (or prints it
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
@@ -83,7 +77,7 @@ function sortYaml(source, indent) {
 
   const first = firstKey(doc.contents);
   keepNestedComments(doc);
-  keepCommentsAfterEmptyValues(doc);
+  keepCommentsWithOwners(doc);
   YAML.visit(doc, { Map: (_, map) => sortItems(map) });
   keepLeadingComment(doc, first);
   keepSeqItemComments(doc);
@@ -230,32 +224,60 @@ function hasLineComment(sep) {
   return sep.slice(0, newline).some((token) => token.type === 'comment');
 }
 
-// yaml は、値を書かないキー（b:）の後の行のコメントと空行を、b の空の値に付けて読む。コメントは b: の行末か
-// b の下に書かれ、並べ替えると b と一緒に移動する。値を書いたキー（b: 1）の後と同じ位置に付け直す。
-// b の行のコメントと、b より深いインデントのコメント（b の下にコメントアウトした設定など）は b に残す。
-// b が入れ子のマッピングの最後のキーのとき、続く b と同じかより深いインデントのコメントは、マッピングの末尾の
-// コメントにする。それ以外のコメントと空行は、文書で次に来る要素（キーかシーケンスの要素）に付け直す
-function keepCommentsAfterEmptyValues(doc) {
-  let pending;
+// yaml は、値を書かないキー（b:）の後の行のコメントと空行を b の空の値に付けて読み、値を書いたキーや要素で終わる
+// ブロックのコレクションの後のコメントを、インデントにかかわらず最も内側のコレクションの末尾のコメントとして読む。
+// どちらも、並べ替えると次のキーの説明のコメントが別のキーと一緒に移動する。
+// コメントの持ち主を、コメントのインデント以下で最も内側のブロックのコレクションにし、文書で次に来る要素（キーか
+// シーケンスの要素）が持ち主の中にあればその上に、無ければ持ち主の末尾に付け直す
+function keepCommentsWithOwners(doc) {
+  // コレクションの末尾は、中の要素をすべて訪れた後に付け直すため、内側から順に取り出せるように積む
+  const pending = [];
   YAML.visit(doc, (key, node, path) => {
-    // b の次に訪れるコレクションの要素が、文書で b の次に書かれた要素。複雑なキー（? の後のマッピング）の
-    // 最後のキーが b のときは、次にペアの値を訪れる。付け直す先が無いため、yaml の読んだとおりに残す
-    if (pending && typeof key === 'number') {
-      moveCommentsAfterEmptyValue(doc, pending, node);
+    if (typeof key === 'number') {
+      moveFinishedTails(doc, pending, node, path);
     }
-    pending = emptyValueWithComment(key, node, path);
+    const tail = emptyValueTail(key, node, path) ?? collectionTail(node, path);
+    if (tail) {
+      pending.push(tail);
+    }
   });
-  if (pending) {
-    moveCommentsAfterEmptyValue(doc, pending);
+  moveFinishedTails(doc, pending);
+}
+
+// item の位置より前で終わるノードの後のコメントを付け直す。item が無ければ文書の末尾で、すべて付け直す
+function moveFinishedTails(doc, pending, item, path = []) {
+  while (pending.length > 0 && !path.includes(pending.at(-1).node)) {
+    moveTail(doc, pending.pop(), item, path);
   }
 }
 
-// node が、ブロックのマッピングの値を書かないキーの値で、後ろにコメントか空行があれば、マッピングとペアを返す
-function emptyValueWithComment(key, node, path) {
+// node が、ブロックのマッピングの値を書かないキーの値で、後ろにコメントか空行があれば、付け直すコメントを返す。
+// キーの行のコメントと、キーより深いインデントのコメント（b の下にコメントアウトした設定など）は、b に残す
+function emptyValueTail(key, node, path) {
   const [map, pair] = path.slice(-2);
-  return key === 'value' && isBlockMap(map) && hasCommentOrBlankLine(node)
-    ? { map, pair }
-    : undefined;
+  if (key !== 'value' || !isBlockMap(map) || !hasCommentOrBlankLine(node)) {
+    return undefined;
+  }
+  const { sep } = pair.srcToken;
+  const indicator = sep.findIndex((token) => token.type === 'map-value-ind');
+  const { comments, newlinesAfter } = readComments(sep.slice(indicator + 1));
+  const kept = countUnderKey(comments, map.srcToken.indent);
+  node.comment = joinComment(commentLines(comments.slice(0, kept)));
+  node.spaceBefore = false;
+  return {
+    node,
+    owners: blockOwners(path),
+    comments: comments.slice(kept),
+    newlinesAfter,
+  };
+}
+
+// 先頭から続く、キーの行のコメントと、キー（列は indent）より深いインデントのコメントの数
+function countUnderKey(comments, indent) {
+  const outside = comments.findIndex(
+    ({ newlines, column }) => newlines > 0 && column <= indent,
+  );
+  return outside === -1 ? comments.length : outside;
 }
 
 // 値を書かないキーの値は、トークンの無い空のスカラーになる
@@ -267,73 +289,54 @@ function hasCommentOrBlankLine(value) {
   );
 }
 
-// item は、文書で b の次に書かれた要素。無ければ文書の末尾で、次の要素に付け直すコメントは文書の末尾に書く
-function moveCommentsAfterEmptyValue(doc, { map, pair }, item) {
-  const canTrail = map !== doc.contents && map.items.at(-1) === pair;
-  const comments = splitCommentsAfterEmptyValue(pair.srcToken.sep, canTrail);
-  pair.value.comment = joinComment(comments.kept);
-  pair.value.spaceBefore = false;
-  map.comment = joinComment([...comments.trailing, map.comment]);
-  if (item) {
-    attachBeforeItem(item, comments);
-  } else {
-    doc.comment = joinComment([...comments.next, doc.comment]);
+// node がブロックのコレクションで、末尾にコメントがあれば、外して返す。持ち主が node のコメントも、ここで外して
+// 付け直す。yaml の読んだとおりに残すと、コメントの前の空行が、次に並べ替えたときに消えることがある
+function collectionTail(node, path) {
+  if (!isBlockCollection(node) || !node.comment) {
+    return undefined;
   }
-}
-
-// 次の要素に付け直すコメントと空行を、要素（キーと値の組ではキー）の上に書く
-function attachBeforeItem(item, { next, blankBeforeNext, newlinesAfter }) {
-  // 最後のコメントの行（コメントが無ければ b の行）の改行から、次の要素までの改行の数。次の要素がキーのときは、
-  // 改行の一部がキーのトークン（start）に入る。2 つ以上なら、間に空行がある
-  const [node, start] = YAML.isPair(item)
-    ? [item.key, item.srcToken.start]
-    : [item, []];
-  const blankAfter = newlinesAfter + leadingNewlines(start) > 1;
-  if (next.length === 0) {
-    node.spaceBefore = blankAfter;
-    return;
+  const last = node.srcToken.items.at(-1);
+  if (!isCommentOnly(last)) {
+    return undefined;
   }
-  node.commentBefore = joinComment([
-    ...next,
-    ...(blankAfter ? [''] : []),
-    node.commentBefore,
-  ]);
-  node.spaceBefore = blankBeforeNext;
-}
-
-// 空の値のトークンのコメントを、b に残すもの（kept）、マッピングの末尾に書くもの（trailing）、次の要素に
-// 付け直すもの（next）に、書かれた順に分ける
-function splitCommentsAfterEmptyValue(sep, canTrail) {
-  const { comments, newlinesAfter } = readComments(sep);
-  const groups = [[], [], []];
-  let group = KEPT;
-  for (const comment of comments) {
-    group = commentGroup(group, comment, canTrail);
-    groups[group].push(comment);
-  }
-  const [kept, trailing, next] = groups;
+  // 最初のコメントの前の行の改行は、前の要素のトークンに含まれるため、1 から数える
+  const { comments, newlinesAfter } = readComments(last.start, 1);
+  node.comment = undefined;
   return {
-    kept: commentLines(kept),
-    trailing: commentLines(trailing),
-    next: commentLines(next),
-    blankBeforeNext: next.length > 0 && next[0].newlines > 1,
+    node,
+    owners: blockOwners([...path, node]),
+    comments,
     newlinesAfter,
   };
 }
 
-// 空の値のトークンから、コメントごとに、前の改行の数（newlines）、b のインデントからの深さ（depth）、テキスト
-// （text）を読む。トークンの indent は、その行のインデント（- の後のキーでは - を含む）。
-// newlinesAfter は、最後のコメント（無ければ b の値の位置）の後の改行の数
-function readComments(sep) {
-  const tokens = sep.filter((token) => token.type !== 'space');
-  const indicator = tokens.findIndex((token) => token.type === 'map-value-ind');
-  const keyIndent = tokens[indicator].indent;
+// 構文木の要素が、キーも値も - も持たず、コメントと空行だけか
+function isCommentOnly({ start, key, sep, value }) {
+  return (
+    !key &&
+    !sep &&
+    !value &&
+    start.every((token) => ['comment', 'newline', 'space'].includes(token.type))
+  );
+}
+
+// パスの中のブロックのコレクションを、内側から順に返す
+function blockOwners(path) {
+  return path.filter(isBlockCollection).reverse();
+}
+
+function isBlockCollection(node) {
+  return YAML.isCollection(node) && !node.flow && Boolean(node.srcToken);
+}
+
+// トークンから、コメントごとに、前の改行の数（newlines）、インデント（column）、テキスト（text）を読む。
+// newlinesAfter は、最後のコメント（無ければ先頭）の後の改行の数
+function readComments(tokens, newlines = 0) {
   const comments = [];
-  let newlines = 0;
-  for (const token of tokens.slice(indicator + 1)) {
+  for (const token of tokens) {
     if (token.type === 'comment') {
-      const depth = token.indent - keyIndent;
-      comments.push({ newlines, depth, text: commentText(token) });
+      const text = commentText(token);
+      comments.push({ newlines, column: token.indent, text });
       newlines = 0;
     } else if (token.type === 'newline') {
       newlines += 1;
@@ -347,21 +350,85 @@ function commentText(token) {
   return token.source.slice(1) || ' ';
 }
 
-// コメントの組を返す。組は書かれた順に KEPT・TRAILING・NEXT と進むだけで、戻らない。
-// b の行のコメントと b より深いインデントのコメントは、前のコメントと同じ組にする。それ以外は、b が入れ子の
-// マッピングの最後のキーで（canTrail）、b と同じかより深いインデントなら TRAILING、そうでなければ NEXT にする
-function commentGroup(group, comment, canTrail) {
-  if (isUnderKey(comment)) {
-    return group;
+// 持ち主が item を含めば item の上に、含まなければ持ち主の末尾に、コメントを付け直す
+function moveTail(doc, { owners, comments, newlinesAfter }, item, path) {
+  const above = [];
+  for (const group of groupByOwner(comments, owners)) {
+    if (path.includes(group.owner)) {
+      above.push(...group.comments);
+    } else {
+      appendToEnd(doc, group);
+    }
   }
-  return Math.max(group, canTrail && comment.depth >= 0 ? TRAILING : NEXT);
+  if (item) {
+    attachBeforeItem(item, above, newlinesAfter);
+  }
 }
 
-function isUnderKey({ newlines, depth }) {
-  return newlines === 0 || depth > 0;
+// コメントを、持ち主ごとに分ける。持ち主は書かれた順に外側へ進むだけで、戻らない
+function groupByOwner(comments, owners) {
+  const groups = [];
+  let level = 0;
+  for (const comment of comments) {
+    level = Math.max(level, ownerLevel(owners, comment.column));
+    if (groups.at(-1)?.owner !== owners[level]) {
+      groups.push({ owner: owners[level], comments: [] });
+    }
+    groups.at(-1).comments.push(comment);
+  }
+  return groups;
 }
 
-// 同じ組のコメントの間の空行は、空の行にする
+// インデントが column 以下で最も内側のコレクションの位置。無ければ最も外側。
+// 親のキーと同じ列に - を書くシーケンスでは、その列のコメントは、yaml の読み方と同じく親のマッピングのものにする
+function ownerLevel(owners, column) {
+  const level = owners.findIndex((owner, i) => {
+    const { indent } = owner.srcToken;
+    return (
+      indent < column ||
+      (indent === column && !isCompactSequence(owner, owners[i + 1]))
+    );
+  });
+  return level === -1 ? owners.length - 1 : level;
+}
+
+function isCompactSequence(node, parent) {
+  return YAML.isSeq(node) && parent?.srcToken.indent === node.srcToken.indent;
+}
+
+// コメントを持ち主の末尾のコメントにする。最上位のコレクションでは文書の末尾のコメントにする。yaml は文書の
+// コメントの前に空行を書くため、空行は足さない（足すと、並べ替えるたびに空行が増える）
+function appendToEnd(doc, { owner, comments }) {
+  const top = owner === doc.contents;
+  const target = top ? doc : owner;
+  target.comment = joinComment([
+    ...(!top && comments[0].newlines > 1 ? [''] : []),
+    ...commentLines(comments),
+    target.comment,
+  ]);
+}
+
+// コメントと空行を、要素（キーと値の組ではキー）の上に書く
+function attachBeforeItem(item, comments, newlinesAfter) {
+  // 最後のコメントの行の改行から、次の要素までの改行の数。次の要素がキーのときは、改行の一部がキーのトークン
+  // （start）に入る。2 つ以上なら、間に空行がある
+  const [node, start] = YAML.isPair(item)
+    ? [item.key, item.srcToken.start]
+    : [item, []];
+  const blankAfter = newlinesAfter + leadingNewlines(start) > 1;
+  if (comments.length === 0) {
+    node.spaceBefore = blankAfter;
+    return;
+  }
+  node.commentBefore = joinComment([
+    ...commentLines(comments),
+    ...(blankAfter ? [''] : []),
+    node.commentBefore,
+  ]);
+  node.spaceBefore = comments[0].newlines > 1;
+}
+
+// 同じ持ち主のコメントの間の空行は、空の行にする
 function commentLines(comments) {
   return comments.flatMap(({ newlines, text }, i) =>
     i > 0 && newlines > 1 ? ['', text] : [text],
