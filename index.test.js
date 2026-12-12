@@ -483,13 +483,20 @@ jobs:
     expect(fs.readFileSync(input, 'utf-8')).toBe(expected);
   });
 
+  // 1 行の値（b）は書かれたテキストのまま書き出す。複数行の値（c）は yaml が 1 行につないで書き出すため、
+  // 長くなっても折り返さないことを見る
   test('that a long string is not folded', () => {
     const long = 'word '.repeat(30).trim();
-    const input = writeInput('long.yml', `b: ${long}\na: 1\n`);
+    const input = writeInput(
+      'long.yml',
+      `c: ${long}\n  ${long}\nb: ${long}\na: 1\n`,
+    );
 
     runSorter(['--input', input]);
 
-    expect(fs.readFileSync(input, 'utf-8')).toBe(`a: 1\nb: ${long}\n`);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(
+      `a: 1\nb: ${long}\nc: ${long} ${long}\n`,
+    );
   });
 
   // 1 と "1" は、整数と文字列の別のキー。同じ文字列として比べ、元の順のまま並べる
