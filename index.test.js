@@ -296,6 +296,17 @@ describe('failure', () => {
     expect(fs.readFileSync(input, 'utf-8')).toBe('a: [1, 2\nb: 3\n');
   });
 
+  // 表示のファイルを出力先へ切り替えるのは書き込みの直前のため、それより前の失敗は入力ファイルの名前で出る
+  test('that a syntax error with --output names the input file', () => {
+    const input = writeInput('broken.yml', 'a: [1, 2\nb: 3\n');
+    const output = `${tmpDir}/output.yml`;
+
+    const result = run(['--input', input, '--output', output]);
+
+    expectFailure(result, `${input}: deficient indentation (2:1)`);
+    expect(fs.existsSync(output)).toBe(false);
+  });
+
   test('that a missing input file exits with 1', () => {
     const result = run(['--input', `${tmpDir}/nope.yml`]);
 
