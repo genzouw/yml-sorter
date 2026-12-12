@@ -4,6 +4,12 @@ const YAML = require('yaml');
 const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 
+// 値の検証で別名を展開する量の上限（yaml の toJS の maxAliasCount）。
+// yaml の既定の上限では、1 つのアンカーを多くのキーから参照するファイルや、共通の設定をマージキーで重ねた
+// ファイル（GitLab CI のジョブのテンプレートなど）が検証で止まる。上限を外すと、別名を入れ子にして
+// 指数的に展開させる入力（billion laughs）で比較が終わらなくなるため、上限は残す
+const MAX_ALIAS_COUNT = 1_000_000;
+
 // Sorts the keys of the given yml file and writes the result back (or prints it
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
@@ -164,7 +170,7 @@ function readValue(source, version) {
       throw doc.errors[0];
     }
     // toJS も、マージキーの値がマッピングでないときなどに例外を投げる
-    return doc.toJS();
+    return doc.toJS({ maxAliasCount: MAX_ALIAS_COUNT });
   } catch (error) {
     throw new Error(
       `cannot compare the values read as YAML ${version}: ${error.message}`,

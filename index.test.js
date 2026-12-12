@@ -479,6 +479,41 @@ describe('values', () => {
     },
   );
 
+  // yaml の既定の上限では、値の検証で別名の展開が止まり、書き込まれなかった入力。
+  // ジョブを逆順に書き、並べ替えで昇順になることを確かめる
+  test.each([
+    ['an anchor referenced 300 times', aliasedJobs(1, 300)],
+    // GitLab CI のように、共通の設定をテンプレートに重ね、テンプレートを多くのジョブで使う形
+    ['templates merged by many jobs', aliasedJobs(20, 25)],
+  ])('that %s is written', (_, { input: content, sorted }) => {
+    const input = writeInput('aliases.yml', content);
+
+    const result = runSorter(['--input', input]);
+
+    expect(result.stderr.toString()).toBe('');
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+  });
+
+  // テンプレート .tNNN は .base をマージし、ジョブ jobNNN_NNN はテンプレートをマージする。
+  // 番号は 0 埋めし、昇順に書いた sorted が並べ替えの結果と一致するようにする
+  function aliasedJobs(templates, jobsPerTemplate) {
+    const pad = (n) => String(n).padStart(3, '0');
+    const base = '.base: &base\n  image: node\n';
+    const templateLines = [];
+    const jobLines = [];
+    for (let t = 0; t < templates; t++) {
+      templateLines.push(`.t${pad(t)}: &t${pad(t)}\n  <<: *base\n`);
+      for (let j = 0; j < jobsPerTemplate; j++) {
+        jobLines.push(`job${pad(t)}_${pad(j)}:\n  <<: *t${pad(t)}\n`);
+      }
+    }
+    const head = base + templateLines.join('');
+    return {
+      input: head + [...jobLines].reverse().join(''),
+      sorted: head + jobLines.join(''),
+    };
+  }
+
   function readValue(text, version) {
     return YAML.parse(text, { version, merge: true, intAsBigInt: true });
   }
@@ -515,6 +550,12 @@ describe('inputs that are left unchanged', () => {
       '# comment\n',
       'the input has no YAML document',
     ],
+    [
+      // 別名を入れ子にして指数的に展開させる入力（billion laughs）。展開する量の上限で検証を止める
+      'an input whose aliases expand exponentially',
+      billionLaughs(9, 10),
+      'cannot compare the values read as YAML 1.1: Excessive alias count',
+    ],
   ])('that %s is not written', (_, content, message) => {
     const input = writeInput('input.yml', content);
 
@@ -524,6 +565,19 @@ describe('inputs that are left unchanged', () => {
     expect(fs.readFileSync(input, 'utf-8')).toBe(content);
   });
 });
+
+// aN は a(N-1) を width 個並べたシーケンスで、展開すると width の levels 乗の要素になる。
+// 先頭の z は、並べ替えでファイルが変わるように置く
+function billionLaughs(levels, width) {
+  const lines = ['z: 0', 'a0: &a0 lol'];
+  for (let level = 1; level <= levels; level++) {
+    const items = Array(width)
+      .fill(`*a${level - 1}`)
+      .join(', ');
+    lines.push(`a${level}: &a${level} [${items}]`);
+  }
+  return `${lines.join('\n')}\n`;
+}
 
 function writeInput(name, content) {
   const path = `${tmpDir}/${name}`;

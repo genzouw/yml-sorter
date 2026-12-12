@@ -64,3 +64,7 @@ yml-sorter prints an error and leaves the file unchanged in the following cases:
   yml-sorter checks this before it writes the file.
 - yml-sorter cannot read the input for this check.
   For example, in YAML 1.1, `Y` and `y` in the same mapping are the same key (`true`), and a merge key (`<<`) whose value is not a mapping is an error.
+- Resolving the aliases for this check would expand the input too much.
+  yml-sorter limits it, so that an input whose aliases expand exponentially (the "billion laughs" attack) does not use up time and memory.
+  The error says `Excessive alias count indicates a resource exhaustion attack`.
+  The limit is high enough for an anchor used by thousands of keys, such as job templates merged by many jobs in a GitLab CI file.
