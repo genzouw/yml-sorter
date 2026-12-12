@@ -607,6 +607,23 @@ describe('values', () => {
     expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
   });
 
+  // 翻訳ファイルのように、1 つのマッピングにキーを数万並べたファイル。yaml の uniqueKeys で重複キーを調べると、
+  // キーを読むたびに前のキーをすべて比べるため、値の検証にキーの数の 2 乗の時間がかかる
+  test('that a mapping with 20,000 keys is written in a few seconds', () => {
+    const lines = Array.from(
+      { length: 20_000 },
+      (_, i) => `k${String(i).padStart(5, '0')}: ${i}\n`,
+    );
+    const input = writeInput('keys.yml', [...lines].reverse().join(''));
+
+    // 時間内に終わらないと、プロセスを止めて error に ETIMEDOUT を入れる
+    const result = runSorter(['--input', input], { timeout: 5000 });
+
+    expect(result.error).toBeUndefined();
+    expect(result.stderr.toString()).toBe('');
+    expect(fs.readFileSync(input, 'utf-8')).toBe(lines.join(''));
+  });
+
   // テンプレート .tNNN は .base をマージし、ジョブ jobNNN_NNN はテンプレートをマージする。
   // 番号は 0 埋めし、昇順に書いた sorted が並べ替えの結果と一致するようにする
   function aliasedJobs(templates, jobsPerTemplate) {
@@ -736,8 +753,8 @@ function writeInput(name, content) {
 }
 
 // 失敗しても例外を投げずに結果を返すよう、execSync ではなく spawnSync で実行する
-function runSorter(args) {
-  return spawnSync(process.execPath, ['index.js', ...args]);
+function runSorter(args, options) {
+  return spawnSync(process.execPath, ['index.js', ...args], options);
 }
 
 const examplesDir = './examples';

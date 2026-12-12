@@ -5,7 +5,9 @@ const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 
 // 値の検証で、別名とマージキーを展開した後に比べるノードの数の上限。
-// toJS で値を作る時間と、isDeepStrictEqual で比べる時間は、展開した後のノードの数に比例する。
+// isDeepStrictEqual で比べる時間と、toJS がマージキーで要素を写す時間は、展開した後のノードの数に比例する。
+// toJS が別名を解決する時間は、この上限では抑えない。yaml は別名ごとに、文書でそれより前にある別名とアンカーを
+// 先頭から探すため、別名の数の 2 乗に比例する（別名が 2 万の文書で数秒かかる）。
 // yaml の toJS の上限（maxAliasCount）は、別名を使う回数から見積もるため、別名が大きな値を指す入力では
 // 時間を抑えられず、共通の設定をマージキーで重ねたファイル（GitLab CI のジョブのテンプレートなど）では
 // 早く止まりすぎる。そのため、yaml の上限は外し、展開する前に数えたノードの数で止める
@@ -254,12 +256,19 @@ function assertSameValues(before, after) {
 function readValue(source, version) {
   // 大きな整数を丸めずに比べるため、整数は BigInt で読む。
   // マージキーは 1.1 では既定で解決する。1.2 では解決しない（1.2 では << は通常のキーで、値が
-  // マッピングでなくてもよいため）
-  const doc = YAML.parseDocument(source, { version, intAsBigInt: true });
+  // マッピングでなくてもよいため）。
+  // yaml の uniqueKeys は、キーを読むたびに同じマッピングの前のキーをすべて比べ、キーの数の 2 乗の時間が
+  // かかるため外し、重複キーは assertUniqueKeys で調べる
+  const doc = YAML.parseDocument(source, {
+    version,
+    intAsBigInt: true,
+    uniqueKeys: false,
+  });
   try {
     if (doc.errors.length > 0) {
       throw doc.errors[0];
     }
+    assertUniqueKeys(doc);
     if (countExpandedNodes(doc) > MAX_EXPANDED_NODES) {
       throw new Error(
         `resolving the aliases would make more than ${MAX_EXPANDED_NODES} nodes`,
@@ -272,6 +281,25 @@ function readValue(source, version) {
       `cannot compare the values read as YAML ${version}: ${error.message}`,
     );
   }
+}
+
+// 同じマッピングに同じ値のスカラーのキーがあれば、yaml の uniqueKeys と同じメッセージでエラーにする。
+// スカラーでないキーは、同じノードのときだけ同じキーとみなす（yaml と同じ）。
+// yaml は値を === で比べるため、.nan のキーを 2 つ書いた入力を重複とみなさないが、ここでは重複とみなす。
+// toJS の結果でも 2 つのキーは 1 つになるため、値を比べる前に止める
+function assertUniqueKeys(doc) {
+  YAML.visit(doc, {
+    Map: (_, map) => {
+      const seen = new Set();
+      for (const { key } of map.items) {
+        const value = YAML.isScalar(key) ? key.value : key;
+        if (seen.has(value)) {
+          throw new Error('Map keys must be unique');
+        }
+        seen.add(value);
+      }
+    },
+  });
 }
 
 // 別名を展開した後のノードの数を、展開せずに数える。数えたノードの結果は覚えて使い回すため、

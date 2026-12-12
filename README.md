@@ -77,3 +77,7 @@ yml-sorter prints an error and leaves the file unchanged in the following cases:
   The error says `resolving the aliases would make more than 10000000 nodes`.
   The count includes every copy of the value of an anchor, so an alias of a large mapping adds the size of the mapping each time it is used.
   An anchor used by thousands of keys, such as job templates merged by many jobs in a GitLab CI file, is far below the limit.
+
+The check takes longer for a file with many aliases.
+To resolve each alias, yaml searches the anchors and aliases before it from the start of the file, so the time grows with the square of the number of aliases.
+For example, a file with 20,000 aliases takes several seconds.
