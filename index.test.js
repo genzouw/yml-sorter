@@ -596,6 +596,10 @@ describe('values', () => {
   }
 });
 
+// 展開した後のノードの数が上限を超えたときのエラー
+const tooManyNodes =
+  'cannot compare the values read as YAML 1.1: resolving the aliases would make more than 10000000 nodes';
+
 describe('inputs that are left unchanged', () => {
   test.each([
     [
@@ -628,10 +632,22 @@ describe('inputs that are left unchanged', () => {
       'the input has no YAML document',
     ],
     [
-      // 別名を入れ子にして指数的に展開させる入力（billion laughs）。展開する量の上限で検証を止める
+      // 別名を入れ子にして指数的に展開させる入力（billion laughs）。展開した後のノードの数の上限で検証を止める
       'an input whose aliases expand exponentially',
       billionLaughs(9, 10),
-      'cannot compare the values read as YAML 1.1: Excessive alias count',
+      tooManyNodes,
+    ],
+    [
+      // 別名を使う回数は少ないが、別名が大きなマッピングを指すため、展開すると大きくなる入力
+      'an input whose aliases point to a large mapping',
+      billionLaughs(4, 10, 1000),
+      tooManyNodes,
+    ],
+    [
+      // マージキーは、マージするたびに元のマッピングの要素を写す
+      'an input that merges a large mapping many times',
+      mergedMany(2500, 2500),
+      tooManyNodes,
     ],
   ])('that %s is not written', (_, content, message) => {
     const input = writeInput('input.yml', content);
@@ -643,10 +659,11 @@ describe('inputs that are left unchanged', () => {
   });
 });
 
-// aN は a(N-1) を width 個並べたシーケンスで、展開すると width の levels 乗の要素になる。
+// aN は a(N-1) を width 個並べたシーケンスで、展開すると a0 を width の levels 乗の数だけ並べたものになる。
+// a0 は、keys を渡すとその数のキーを持つマッピング、渡さないとスカラーにする。
 // 先頭の z は、並べ替えでファイルが変わるように置く
-function billionLaughs(levels, width) {
-  const lines = ['z: 0', 'a0: &a0 lol'];
+function billionLaughs(levels, width, keys) {
+  const lines = ['z: 0', ...anchoredValue('a0', keys)];
   for (let level = 1; level <= levels; level++) {
     const items = Array(width)
       .fill(`*a${level - 1}`)
@@ -654,6 +671,26 @@ function billionLaughs(levels, width) {
     lines.push(`a${level}: &a${level} [${items}]`);
   }
   return `${lines.join('\n')}\n`;
+}
+
+// keys の数のキーを持つマッピング a0 を、maps 個のマッピングがマージキーで使う
+function mergedMany(keys, maps) {
+  const lines = ['z: 0', ...anchoredValue('a0', keys)];
+  for (let i = 0; i < maps; i++) {
+    lines.push(`m${i}: {<<: *a0}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+// アンカー name を付けた値の行。keys を渡すとその数のキーを持つマッピング、渡さないとスカラーにする
+function anchoredValue(name, keys) {
+  if (keys === undefined) {
+    return [`${name}: &${name} lol`];
+  }
+  return [
+    `${name}: &${name}`,
+    ...Array.from({ length: keys }, (_, i) => `  k${i}: ${i}`),
+  ];
 }
 
 function writeInput(name, content) {

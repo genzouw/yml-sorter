@@ -4,11 +4,12 @@ const YAML = require('yaml');
 const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 
-// 値の検証で別名を展開する量の上限（yaml の toJS の maxAliasCount）。
-// yaml の既定の上限では、1 つのアンカーを多くのキーから参照するファイルや、共通の設定をマージキーで重ねた
-// ファイル（GitLab CI のジョブのテンプレートなど）が検証で止まる。上限を外すと、別名を入れ子にして
-// 指数的に展開させる入力（billion laughs）で比較が終わらなくなるため、上限は残す
-const MAX_ALIAS_COUNT = 1_000_000;
+// 値の検証で、別名とマージキーを展開した後に比べるノードの数の上限。
+// toJS で値を作る時間と、isDeepStrictEqual で比べる時間は、展開した後のノードの数に比例する。
+// yaml の toJS の上限（maxAliasCount）は、別名を使う回数から見積もるため、別名が大きな値を指す入力では
+// 時間を抑えられず、共通の設定をマージキーで重ねたファイル（GitLab CI のジョブのテンプレートなど）では
+// 早く止まりすぎる。そのため、yaml の上限は外し、展開する前に数えたノードの数で止める
+const MAX_EXPANDED_NODES = 10_000_000;
 
 // プレーン・シングルクォート・ダブルクォートのスカラーのトークンの種類（keepScalarSource）
 const FLOW_SCALAR_TOKENS = new Set([
@@ -232,13 +233,63 @@ function readValue(source, version) {
     if (doc.errors.length > 0) {
       throw doc.errors[0];
     }
+    if (countExpandedNodes(doc) > MAX_EXPANDED_NODES) {
+      throw new Error(
+        `resolving the aliases would make more than ${MAX_EXPANDED_NODES} nodes`,
+      );
+    }
     // toJS も、マージキーの値がマッピングでないときなどに例外を投げる
-    return doc.toJS({ maxAliasCount: MAX_ALIAS_COUNT });
+    return doc.toJS({ maxAliasCount: -1 });
   } catch (error) {
     throw new Error(
       `cannot compare the values read as YAML ${version}: ${error.message}`,
     );
   }
+}
+
+// 別名を展開した後のノードの数を、展開せずに数える。数えたノードの結果は覚えて使い回すため、
+// 文書のノードの数に比例する時間で終わる。マージキー（<<: *base）が足すノードは、マージキーの値として
+// 数える別名の展開の数を超えないため、別には数えない
+function countExpandedNodes(doc) {
+  const sources = aliasSources(doc);
+  const sizes = new Map();
+  const count = (node) => {
+    if (YAML.isAlias(node)) {
+      return count(sources.get(node));
+    }
+    if (YAML.isPair(node)) {
+      return count(node.key) + count(node.value);
+    }
+    return YAML.isCollection(node) ? countItems(node) : 1;
+  };
+  const countItems = (collection) => {
+    if (!sizes.has(collection)) {
+      sizes.set(collection, 1); // 自分を参照する別名で数え続けないように、先に仮の値を置く
+      sizes.set(
+        collection,
+        collection.items.reduce((sum, item) => sum + count(item), 1),
+      );
+    }
+    return sizes.get(collection);
+  };
+  return count(doc.contents);
+}
+
+// 別名ごとに、指すノードを返す。別名は、文書でそれより前にある同じ名前のアンカーのうち、最後のものを指す。
+// yaml の Alias.resolve は呼ぶたびに文書全体をたどるため、別名の多い文書では使わない
+function aliasSources(doc) {
+  const anchors = new Map();
+  const sources = new Map();
+  YAML.visit(doc, {
+    Node: (_, node) => {
+      if (YAML.isAlias(node)) {
+        sources.set(node, anchors.get(node.source));
+      } else if (node.anchor) {
+        anchors.set(node.anchor, node);
+      }
+    },
+  });
+  return sources;
 }
 
 // yargs v18 is ESM-only, so it must be loaded via dynamic import from this
