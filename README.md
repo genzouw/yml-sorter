@@ -5,7 +5,7 @@ This is a tool which allows you to sort yml files via a CLI.
 The tool is basically a tiny wrapper around the great [js-yaml](https://github.com/nodeca/js-yaml).
 
 This repository is a fork of [42BV/yml-sorter](https://github.com/42BV/yml-sorter).
-The `yml-sorter` package on npm is the original project's version 1.3.0 from 2022.
+The `yml-sorter` package on npm is the original project's version 1.3.0, published in 2021.
 It pins js-yaml 4.0.0, which has known vulnerabilities, and does not include the updates made in this repository.
 
 # Installation
