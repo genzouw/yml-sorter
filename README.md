@@ -14,6 +14,10 @@ Install from this repository. Node.js 22 or later and git are required.
 
 `npm install -g github:genzouw/yml-sorter`
 
+To update, run the same command again.
+`npm update -g` replaces this package with the original project's version 1.3.0 from npm, without any warning.
+If that happens, run the installation command above again.
+
 `npm install -g yml-sorter` installs the original project's package from npm, not this repository.
 
 # Usage
