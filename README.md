@@ -66,6 +66,7 @@ yml-sorter prints an error and leaves the file unchanged in the following cases:
 
 - The input has more than one document.
 - The input is empty, or has only comments.
+- `--indent` is not a positive integer, such as `0` or `abc`.
 - Sorting would put an alias (`*base`) before its anchor (`&base`).
   For example, a docker-compose file that defines `x-common: &common` and uses `<<: *common` under `services`.
 - The values after sorting would differ from the values before sorting, when read as YAML 1.1 (with merge keys resolved) or as YAML 1.2.

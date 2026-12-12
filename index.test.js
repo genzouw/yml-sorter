@@ -755,6 +755,22 @@ describe('inputs that are left unchanged', () => {
     expect(result.stderr.toString()).toContain(message);
     expect(fs.readFileSync(input, 'utf-8')).toBe(content);
   });
+
+  // yaml は 1 以上の整数のインデントしか受け付けない
+  test.each(['0', 'abc'])(
+    'that a file is not written with --indent %s',
+    (indent) => {
+      const content = 'b:\n  z: 1\na: 1\n';
+      const input = writeInput('input.yml', content);
+
+      const result = runSorter(['--input', input, '--indent', indent]);
+
+      expect(result.stderr.toString()).toContain(
+        '"indent" option must be a positive integer',
+      );
+      expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+    },
+  );
 });
 
 // aN は a(N-1) を width 個並べたシーケンスで、展開すると a0 を width の levels 乗の数だけ並べたものになる。
