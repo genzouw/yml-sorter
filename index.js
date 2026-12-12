@@ -20,6 +20,10 @@ const FLOW_SCALAR_TOKENS = new Set([
   'double-quoted-scalar',
 ]);
 
+// YAML 1.1 の指数表記の浮動小数点数（requireMantissaDigits）
+const FLOAT_EXP_1_1 =
+  /^[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)[eE][-+]?[0-9]+$/;
+
 // Sorts the keys of the given yml file and writes the result back (or prints it
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
@@ -498,6 +502,7 @@ function readValue(source, version) {
     version,
     intAsBigInt: true,
     uniqueKeys: false,
+    customTags: VALUE_TAGS[version],
   });
   try {
     if (doc.errors.length > 0) {
@@ -516,6 +521,19 @@ function readValue(source, version) {
       `cannot compare the values read as YAML ${version}: ${error.message}`,
     );
   }
+}
+
+// 値の検証で、YAML のバージョンごとに差し替えるタグ
+const VALUE_TAGS = { 1.1: requireMantissaDigits };
+
+// yaml の YAML 1.1 の指数表記の浮動小数点数は仮数の数字を省けるため、E001 や e1 を NaN として読み、別のキーを
+// 同じキーとみなす。YAML 1.1 の仕様ではこれらは文字列のため、仮数に数字を求める
+function requireMantissaDigits(tags) {
+  return tags.map((tag) =>
+    tag.tag === 'tag:yaml.org,2002:float' && tag.format === 'EXP'
+      ? { ...tag, test: FLOAT_EXP_1_1 }
+      : tag,
+  );
 }
 
 // 同じマッピングに同じ値のスカラーのキーがあれば、yaml の uniqueKeys と同じメッセージでエラーにする。

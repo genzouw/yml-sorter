@@ -703,6 +703,20 @@ jobs:
     expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
   });
 
+  // YAML 1.1 の指数表記の浮動小数点数は仮数が要る。E001 や e1 は数（NaN）ではなく、別々の文字列のキー
+  test('that keys such as E001 and e1 are not taken as the same key', () => {
+    const input = writeInput(
+      'codes.yml',
+      'errors:\n  E002: a\n  E001: b\nbuild:\n  e2: 1e5\n  e1: .5E+1\n',
+    );
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(
+      'build:\n  e1: .5E+1\n  e2: 1e5\nerrors:\n  E001: b\n  E002: a\n',
+    );
+  });
+
   // 先頭のコメントのうち、最後の空行より後ろは最初のキーと一緒に移動し、それより前は先頭に残って後に空行が入る
   test.each([
     [
