@@ -10,6 +10,13 @@ const { isDeepStrictEqual } = require('node:util');
 // 指数的に展開させる入力（billion laughs）で比較が終わらなくなるため、上限は残す
 const MAX_ALIAS_COUNT = 1_000_000;
 
+// プレーン・シングルクォート・ダブルクォートのスカラーのトークンの種類（keepScalarSource）
+const FLOW_SCALAR_TOKENS = new Set([
+  'scalar',
+  'single-quoted-scalar',
+  'double-quoted-scalar',
+]);
+
 // Sorts the keys of the given yml file and writes the result back (or prints it
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
@@ -37,14 +44,16 @@ function sortYamlFile(argv) {
 // 値を読み込んで書き出し直すと、コメントや値の表記（3.10、0755 など）が失われるため、
 // 構文木のマッピングの要素だけを並べ替えて書き出す
 function sortYaml(source, indent) {
-  // failsafe スキーマで読むと、スカラーは書かれた文字列のまま扱われ、書き出しでも表記が変わらない。
+  // failsafe スキーマで読むと、スカラーは書かれた文字列のまま扱われ、3.10 や 0755 が数として書き直されない。
   // このスキーマでは 1 と "1" のように別のキーが同じ文字列になるため、ここでは重複を許し、
   // 本当の重複キーは assertSameValues の読み込みでエラーにする。
-  // keepSourceTokens は、コメントが親のキーの行にあるかを見分けるために使う（keepNestedComments）
+  // keepSourceTokens は、コメントが親のキーの行にあるかを見分けるため（keepNestedComments）と、
+  // スカラーを書かれたテキストのまま書き出すため（keepScalarSource）に使う
   const doc = YAML.parseDocument(source, {
     schema: 'failsafe',
     uniqueKeys: false,
     keepSourceTokens: true,
+    customTags: keepScalarSource,
   });
   if (doc.errors.length > 0) {
     const [error] = doc.errors;
@@ -68,6 +77,30 @@ function sortYaml(source, indent) {
   });
   assertSameValues(source, sorted);
   return sorted;
+}
+
+// 1 行で書かれたスカラーは、書かれたテキストのまま書き出す。yaml はスカラーを値と書き方の種類から書き出し直すため、
+// ダブルクォートのエスケープ（"\u200b" など）が文字そのものになり、見えない文字が画面で見えなくなる。
+// 複数行のスカラーは、--indent でインデントが変わると書かれたテキストのままでは読めなくなるため、yaml に書き出させる。
+// failsafe スキーマでは、すべてのスカラーを str タグで書き出す
+function keepScalarSource(tags) {
+  return tags.map((tag) =>
+    tag.tag === 'tag:yaml.org,2002:str'
+      ? {
+          ...tag,
+          stringify: (item, ...rest) =>
+            scalarSource(item) ?? tag.stringify(item, ...rest),
+        }
+      : tag,
+  );
+}
+
+// 1 行で書かれたプレーン・引用符付きのスカラーなら、書かれたテキストを返す
+function scalarSource(item) {
+  const token = item.srcToken;
+  return FLOW_SCALAR_TOKENS.has(token?.type) && !token.source.includes('\n')
+    ? token.source
+    : undefined;
 }
 
 // ファイルの先頭のコメントは、ファイル全体の説明（ライセンスやエディタの設定など）であることが多いため、

@@ -353,6 +353,59 @@ zeta: 1 # 行末コメント
     );
   });
 
+  // yaml はエスケープを文字そのものにして書き出す。\u200b などは画面で見えなくなる
+  test('that escapes in a double-quoted string are kept', () => {
+    const input = writeInput(
+      'escapes.yml',
+      String.raw`z: "\u00e9\x41\t"
+b: "\u200b"
+c: "\ufeff"
+d: "\u00a0x"
+"\u0041": 1
+`,
+    );
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(String.raw`"\u0041": 1
+b: "\u200b"
+c: "\ufeff"
+d: "\u00a0x"
+z: "\u00e9\x41\t"
+`);
+  });
+
+  // 複数行のスカラーは yaml が書き出し直す。プレーン・ダブルクォート・折り返し（>）は 1 行になり、
+  // ダブルクォートのエスケープは文字そのものになる。リテラル（|）は行を保つ。
+  // yaml の更新でこの書き出しが変わったときに気づけるよう、README に書いた挙動を固定する
+  test('that a value on more than one line is written again by yaml', () => {
+    const input = writeInput(
+      'multiline.yml',
+      String.raw`d: |
+  keep
+   these lines
+c: >
+  folded line one
+  folded line two
+b: "double
+  line \u00e9"
+a: plain
+  continued
+`,
+    );
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(`a: plain continued
+b: "double line é"
+c: >
+  folded line one folded line two
+d: |
+  keep
+   these lines
+`);
+  });
+
   test('that 3.10 in a flow sequence is kept', () => {
     const input = writeInput(
       'ci.yml',

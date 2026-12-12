@@ -38,8 +38,8 @@ With love from 42.nl
   If the nested mapping has an anchor or a tag (`base: &base # comment`), the anchor or the tag is written on the next line, so that the comment stays on the line of the key.
   A comment at the end of a `-` line followed by a mapping (`- # comment`) is written above the `-` line.
   The comments at the top of the file stay at the top, followed by a blank line.
-- The notation of values.
-  `3.10`, `12345678901234567890`, `0o755`, `yes`, `~` and quoted strings are written as they are in the input.
+- The notation of values written on one line.
+  `3.10`, `12345678901234567890`, `0o755`, `yes`, `~` and quoted strings, including escapes such as `"\u200b"`, are written as they are in the input.
 - `0755` stays `0755`.
   A YAML 1.1 reader reads it as the octal number 493, and a YAML 1.2 reader reads it as the decimal number 755.
   yml-sorter keeps it as written, so it means the same as before for both readers.
@@ -50,6 +50,10 @@ Keys are compared as they are written (`1.10` is compared as `1.10`, not `1.1`),
 The indentation follows `--indent`.
 Other whitespace may change, such as the spaces before a comment or blank lines between keys.
 Long strings are not folded.
+
+A value written on more than one line is written again by yaml.
+A plain or quoted value and a folded block scalar (`>`) are joined into one line, and the escapes in a double-quoted value, such as `\u00e9`, may be written as the characters.
+A literal block scalar (`|`) keeps its lines.
 
 # Inputs that yml-sorter does not write
 
