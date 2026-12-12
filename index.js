@@ -51,8 +51,11 @@ function sortYaml(source, indent) {
   // このスキーマでは 1 と "1" のように別のキーが同じ文字列になるため、ここでは重複を許し、
   // 本当の重複キーは assertSameValues の読み込みでエラーにする。
   // keepSourceTokens は、コメントが親のキーの行にあるかを見分けるため（keepNestedComments）と、
-  // スカラーを書かれたテキストのまま書き出すため（keepScalarSource）に使う
-  const doc = YAML.parseDocument(source, {
+  // スカラーを書かれたテキストのまま書き出すため（keepScalarSource）に使う。
+  // yaml は、--- の後のコメントと入れ子のマッピングのコメントに、CRLF の \r を残す。splitAtLastBlankLine が
+  // 空行を見つけられず、出力の改行も混ざるため、読む前に LF にそろえる。スカラーの中の改行は、YAML の読み込みで
+  // LF にそろうため、値は変わらない
+  const doc = YAML.parseDocument(source.replaceAll('\r\n', '\n'), {
     schema: 'failsafe',
     uniqueKeys: false,
     keepSourceTokens: true,

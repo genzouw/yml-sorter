@@ -475,6 +475,12 @@ jobs:
       'a: &base # 共通の設定\n  z: 1\n  c: 2\nb: *base\n',
       'a: # 共通の設定\n  &base\n  c: 2\n  z: 1\nb: *base\n',
     ],
+    [
+      // yaml は、入れ子のマッピングのコメントに CRLF の \r を残す。出力の改行は LF にそろう
+      'a comment of a nested mapping with CRLF line breaks',
+      'a:\r\n  # c1\r\n\r\n  # c2\r\n  z: 1\r\n  b: 2\r\n',
+      'a:\n  b: 2\n  # c1\n\n  # c2\n  z: 1\n',
+    ],
   ])('that %s is kept with its key', (_, content, expected) => {
     const input = writeInput('nested.yml', content);
 
@@ -559,6 +565,12 @@ jobs:
     [
       'a file that starts with --- and has a blank line between the comments',
       '---\n# Copyright 2026\n\n# Server settings\nserver: 1\ndatabase: 2\n',
+      '---\n# Copyright 2026\n\ndatabase: 2\n# Server settings\nserver: 1\n',
+    ],
+    [
+      // yaml は、--- の後のコメントに CRLF の \r を残すため、空行が '\r' になる。出力の改行は LF にそろう
+      'a file with CRLF line breaks that starts with ---',
+      '---\r\n# Copyright 2026\r\n\r\n# Server settings\r\nserver: 1\r\ndatabase: 2\r\n',
       '---\n# Copyright 2026\n\ndatabase: 2\n# Server settings\nserver: 1\n',
     ],
     [

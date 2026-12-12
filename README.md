@@ -53,6 +53,7 @@ Keys are compared as they are written (`1.10` is compared as `1.10`, not `1.1`),
 
 The indentation follows `--indent`.
 Other whitespace may change, such as the spaces before a comment or blank lines between keys.
+Line breaks are written as LF, even if the input uses CRLF.
 Long strings are not folded.
 
 A value written on more than one line is written again by yaml.
