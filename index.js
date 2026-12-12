@@ -33,11 +33,7 @@ function sortYamlFile(argv) {
 // エラーを、スタックトレースを含まない要約にする
 function describeError(error, file) {
   if (error instanceof yaml.YAMLException) {
-    // 複数ドキュメントや空の入力のエラーには位置（mark）が無い
-    const position = error.mark
-      ? ` (${error.mark.line + 1}:${error.mark.column + 1})`
-      : '';
-    return `${file}: ${error.reason}${position}`;
+    return describeYamlError(error, file);
   }
 
   // fs のエラーの message がパスを含むのは、error.path があるとき（open の失敗など）だけ。
@@ -46,6 +42,15 @@ function describeError(error, file) {
     return error.path ? error.message : `${file}: ${error.message}`;
   }
   return `${file}: ${String(error)}`;
+}
+
+// YAML のエラーを「<ファイル>: <原因> (<行>:<列>)」にする
+function describeYamlError(error, file) {
+  // 複数ドキュメントや空の入力のエラーには位置（mark）が無い
+  const position = error.mark
+    ? ` (${error.mark.line + 1}:${error.mark.column + 1})`
+    : '';
+  return `${file}: ${error.reason}${position}`;
 }
 
 // yargs v18 is ESM-only, so it must be loaded via dynamic import from this
