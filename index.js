@@ -1,16 +1,15 @@
 #! /usr/bin/env node
 
-const yaml = require('js-yaml');
+const YAML = require('yaml');
 const fs = require('node:fs');
+const { isDeepStrictEqual } = require('node:util');
 
 // Sorts the keys of the given yml file and writes the result back (or prints it
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
 function sortYamlFile(argv) {
   try {
-    const doc = yaml.load(fs.readFileSync(argv.input, 'utf8'));
-
-    const sorted = yaml.dump(doc, { sortKeys: true, indent: argv.indent });
+    const sorted = sortYaml(fs.readFileSync(argv.input, 'utf8'), argv.indent);
 
     if (argv['dry-run']) {
       console.log(sorted);
@@ -25,6 +24,111 @@ function sortYamlFile(argv) {
     }
   } catch (error) {
     console.error(error);
+  }
+}
+
+// マッピングのキーの順序だけを変えた YAML のテキストを返す。
+// 値を読み込んで書き出し直すと、コメントや値の表記（3.10、0755 など）が失われるため、
+// 構文木のマッピングの要素だけを並べ替えて書き出す
+function sortYaml(source, indent) {
+  // failsafe スキーマで読むと、スカラーは書かれた文字列のまま扱われ、書き出しでも表記が変わらない。
+  // このスキーマでは 1 と "1" のように別のキーが同じ文字列になるため、ここでは重複を許し、
+  // 本当の重複キーは assertSameValues の読み込みでエラーにする
+  const doc = YAML.parseDocument(source, {
+    schema: 'failsafe',
+    uniqueKeys: false,
+  });
+  if (doc.errors.length > 0) {
+    const [error] = doc.errors;
+    throw error.code === 'MULTIPLE_DOCS'
+      ? new Error('the input has more than one YAML document')
+      : error;
+  }
+  if (doc.contents === null) {
+    throw new Error('the input has no YAML document');
+  }
+
+  keepLeadingComment(doc);
+  YAML.visit(doc, { Map: (_, map) => sortItems(map) });
+
+  // 並べ替えで別名（*name）がアンカー（&name）より前に来ると、toString が例外を投げる
+  const sorted = doc.toString({
+    indent,
+    lineWidth: 0,
+    flowCollectionPadding: false,
+  });
+  assertSameValues(source, sorted);
+  return sorted;
+}
+
+// ファイルの先頭のコメントは、ファイル全体の説明（ライセンスやエディタの設定など）であることが多いため、
+// 先頭に残す。空行で区切られていない先頭のコメントは最初のキーのコメントとして読まれ、
+// そのままではキーと一緒に移動する
+function keepLeadingComment(doc) {
+  const map = doc.contents;
+  if (doc.commentBefore || !YAML.isMap(map) || map.items.length === 0) {
+    return;
+  }
+
+  const { key } = map.items[0];
+  if (YAML.isNode(key) && key.commentBefore) {
+    doc.commentBefore = key.commentBefore;
+    key.commentBefore = undefined;
+  }
+}
+
+// キーの文字列の UTF-16 コード単位の順（従来の js-yaml の sortKeys と同じ順）に並べ替える。
+// Array.prototype.sort は安定ソートのため、同じ文字列のキーは元の順に残る
+function sortItems(map) {
+  map.items.sort((a, b) => {
+    const left = keyText(a.key);
+    const right = keyText(b.key);
+    if (left === right) {
+      return 0;
+    }
+    return left < right ? -1 : 1;
+  });
+
+  // 前の空行は要素に付いて移動するため、先頭に来た要素からは外す（親のキーの直後に空行を出さない）
+  const { key } = map.items[0] ?? {};
+  if (YAML.isNode(key)) {
+    key.spaceBefore = false;
+  }
+}
+
+function keyText(key) {
+  return YAML.isScalar(key) ? String(key.value) : String(key);
+}
+
+// 並べ替えの前後で、YAML 1.1（マージキーを解決する）と 1.2 のどちらとして読んでも値が変わらないことを
+// 確かめる。変わる入力（同じ名前のアンカーの再定義など）は、書き出さずにエラーにする
+function assertSameValues(before, after) {
+  for (const version of ['1.1', '1.2']) {
+    if (
+      !isDeepStrictEqual(readValue(before, version), readValue(after, version))
+    ) {
+      throw new Error(
+        `sorting would change the values read as YAML ${version}`,
+      );
+    }
+  }
+}
+
+function readValue(source, version) {
+  // 大きな整数を丸めずに比べるため、整数は BigInt で読む。
+  // マージキーは 1.1 では既定で解決する。1.2 では解決しない（1.2 では << は通常のキーで、値が
+  // マッピングでなくてもよいため）
+  const doc = YAML.parseDocument(source, { version, intAsBigInt: true });
+  try {
+    if (doc.errors.length > 0) {
+      throw doc.errors[0];
+    }
+    // toJS も、マージキーの値がマッピングでないときなどに例外を投げる
+    return doc.toJS();
+  } catch (error) {
+    throw new Error(
+      `cannot compare the values read as YAML ${version}: ${error.message}`,
+    );
   }
 }
 

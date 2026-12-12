@@ -2,7 +2,8 @@
 
 This is a tool which allows you to sort yml files via a CLI.
 
-The tool is basically a tiny wrapper around the great [js-yaml](https://github.com/nodeca/js-yaml).
+It changes only the order of the keys.
+It reads the file with [yaml](https://github.com/eemeli/yaml), and reorders the keys of each mapping in the syntax tree, so the rest of the file stays as written.
 
 # Installation
 
@@ -28,3 +29,35 @@ Examples:
 
 With love from 42.nl
 ```
+
+# What is kept
+
+- Comments.
+  A comment above a key moves with the key, and a comment at the end of a line moves with the line.
+  The comments at the top of the file stay at the top, followed by a blank line.
+- The notation of values.
+  `3.10`, `12345678901234567890`, `0o755`, `yes`, `~` and quoted strings are written as they are in the input.
+- `0755` stays `0755`.
+  A YAML 1.1 reader reads it as the octal number 493, and a YAML 1.2 reader reads it as the decimal number 755.
+  yml-sorter keeps it as written, so it means the same as before for both readers.
+- Anchors, aliases and merge keys (`<<: *base`).
+
+Keys are compared as they are written (`1.10` is compared as `1.10`, not `1.1`), in the order of JavaScript's string comparison, so `B` comes before `a`.
+
+The indentation follows `--indent`.
+Other whitespace may change, such as the spaces before a comment or blank lines between keys.
+Long strings are not folded.
+
+# Inputs that yml-sorter does not write
+
+yml-sorter prints an error and leaves the file unchanged in the following cases:
+
+- The input has more than one document.
+- The input is empty, or has only comments.
+- Sorting would put an alias (`*base`) before its anchor (`&base`).
+  For example, a docker-compose file that defines `x-common: &common` and uses `<<: *common` under `services`.
+- The values after sorting would differ from the values before sorting, when read as YAML 1.1 (with merge keys resolved) or as YAML 1.2.
+  For example, an anchor name is defined twice.
+  yml-sorter checks this before it writes the file.
+- yml-sorter cannot read the input for this check.
+  For example, in YAML 1.1, `Y` and `y` in the same mapping are the same key (`true`), and a merge key (`<<`) whose value is not a mapping is an error.

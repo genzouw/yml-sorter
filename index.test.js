@@ -1,5 +1,7 @@
 const execSync = require('child_process').execSync;
+const spawnSync = require('child_process').spawnSync;
 const fs = require('fs');
+const YAML = require('yaml');
 
 const tmpDir = './tmp';
 
@@ -284,6 +286,218 @@ describe('help flag', () => {
     return result.toString();
   }
 });
+
+// コメント・値の表記・マージキーを含む入力（Issue #114 の再現に使ったもの）
+const typesYml = `# 設定ファイルの説明コメント
+zeta: 1  # 行末コメント
+date: 2024-01-02
+big: 12345678901234567890
+oct: 0o755
+leading: 0755
+version: 1.10
+empty:
+base: &base
+  x: 1
+  y: 2
+derived:
+  <<: *base
+  y: 3
+alpha: true
+`;
+
+describe('kept as written', () => {
+  test('that comments and the notation of values are kept', () => {
+    const input = writeInput('types.yml', typesYml);
+
+    runSorter(['--input', input]);
+
+    // 先頭のコメントは先頭に残り、その後に空行が入る
+    expect(fs.readFileSync(input, 'utf-8')).toBe(`# 設定ファイルの説明コメント
+
+alpha: true
+base: &base
+  x: 1
+  y: 2
+big: 12345678901234567890
+date: 2024-01-02
+derived:
+  <<: *base
+  y: 3
+empty:
+leading: 0755
+oct: 0o755
+version: 1.10
+zeta: 1 # 行末コメント
+`);
+  });
+
+  // 0755 は YAML 1.1 では 8 進数の 493、1.2 では 10 進数の 755 と読まれる。どちらとも決めず、書かれたまま残す
+  test('that 0755 is kept as written', () => {
+    const input = writeInput('mode.yml', 'mode: 0755\nname: app\n');
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe('mode: 0755\nname: app\n');
+  });
+
+  test('that other notations of values are kept', () => {
+    const input = writeInput(
+      'notations.yml',
+      `e: ~\nd: 'single'\nc: "double"\nb: yes\na: 1_000\n`,
+    );
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(
+      `a: 1_000\nb: yes\nc: "double"\nd: 'single'\ne: ~\n`,
+    );
+  });
+
+  test('that 3.10 in a flow sequence is kept', () => {
+    const input = writeInput(
+      'ci.yml',
+      `# Python のテスト
+jobs:
+  test:
+    strategy:
+      matrix:
+        python-version: [3.9, 3.10, 3.11]
+    runs-on: ubuntu-latest
+`,
+    );
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(`# Python のテスト
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: [3.9, 3.10, 3.11]
+`);
+  });
+
+  // 先頭以外のコメントは、下のキーと一緒に移動する。先頭に来た要素の前の空行は外す
+  test('that a comment above a key moves with the key', () => {
+    const input = writeInput(
+      'comments.yml',
+      '# header\nb: 1\n# about a\na:\n  z: 1\n\n  c: 2\n',
+    );
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(
+      '# header\n\n# about a\na:\n  c: 2\n  z: 1\nb: 1\n',
+    );
+  });
+
+  test('that a long string is not folded', () => {
+    const long = 'word '.repeat(30).trim();
+    const input = writeInput('long.yml', `b: ${long}\na: 1\n`);
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(`a: 1\nb: ${long}\n`);
+  });
+
+  // 1 と "1" は、整数と文字列の別のキー。同じ文字列として比べ、元の順のまま並べる
+  test('that keys written as 1 and "1" are both kept', () => {
+    const input = writeInput('keys.yml', 'b: 0\n1: a\n"1": c\n');
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe('1: a\n"1": c\nb: 0\n');
+  });
+
+  test('that sorting the output again does not change it', () => {
+    const input = writeInput('types.yml', typesYml);
+
+    runSorter(['--input', input]);
+    const once = fs.readFileSync(input, 'utf-8');
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(once);
+  });
+});
+
+describe('values', () => {
+  // YAML 1.1 では、キーの y は真偽値の true と読まれる
+  test.each([
+    ['1.1', { x: 1n, true: 3n }],
+    ['1.2', { x: 1n, y: 3n }],
+  ])(
+    'that the values read as YAML %s are the same before and after sorting',
+    (version, derived) => {
+      const input = writeInput('types.yml', typesYml);
+
+      runSorter(['--input', input]);
+
+      const before = readValue(typesYml, version);
+      const after = readValue(fs.readFileSync(input, 'utf-8'), version);
+      expect(after).toStrictEqual(before);
+      // マージキーが文字列のキー '<<' にならず、base を継承していること
+      expect(after.derived).toStrictEqual(derived);
+    },
+  );
+
+  function readValue(text, version) {
+    return YAML.parse(text, { version, merge: true, intAsBigInt: true });
+  }
+});
+
+describe('inputs that are left unchanged', () => {
+  test.each([
+    [
+      // docker-compose の x- 拡張の書き方。並べ替えると services の *default が &default より前に来る
+      'an alias that would come before its anchor',
+      'x-default: &default\n  restart: always\nservices:\n  web:\n    <<: *default\n    image: nginx\n',
+      'Unresolved alias (the anchor must be set before the alias): default',
+    ],
+    [
+      // 並べ替えると d の *x が指すアンカーが、a の &x から b の &x に変わる
+      'an anchor defined twice',
+      'b: &x 1\nc: *x\na: &x 2\nd: *x\n',
+      'sorting would change the values read as YAML 1.1',
+    ],
+    [
+      // YAML 1.1 では y と Y はどちらも true で、同じキーになる
+      'keys that are the same key in YAML 1.1',
+      'y: 1\nY: 2\n',
+      'cannot compare the values read as YAML 1.1: Map keys must be unique',
+    ],
+    [
+      'more than one document',
+      'b: 1\n---\na: 2\n',
+      'the input has more than one YAML document',
+    ],
+    ['an empty file', '', 'the input has no YAML document'],
+    [
+      'a file with only comments',
+      '# comment\n',
+      'the input has no YAML document',
+    ],
+  ])('that %s is not written', (_, content, message) => {
+    const input = writeInput('input.yml', content);
+
+    const result = runSorter(['--input', input]);
+
+    expect(result.stderr.toString()).toContain(message);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+  });
+});
+
+function writeInput(name, content) {
+  const path = `${tmpDir}/${name}`;
+  fs.writeFileSync(path, content);
+  return path;
+}
+
+// 失敗しても例外を投げずに結果を返すよう、execSync ではなく spawnSync で実行する
+function runSorter(args) {
+  return spawnSync(process.execPath, ['index.js', ...args]);
+}
 
 const examplesDir = './examples';
 
