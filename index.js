@@ -17,15 +17,28 @@ function sortYamlFile(argv) {
     } else {
       const output = argv.output ? argv.output : argv.input;
 
-      fs.writeFile(output, sorted, (error) => {
-        if (error) {
-          return console.error(error);
-        }
-      });
+      // 書き込みの失敗も下の catch で受けるため、同期版を使う
+      fs.writeFileSync(output, sorted);
     }
   } catch (error) {
-    console.error(error);
+    console.error(describeError(error, argv.input));
+    // process.exit() は標準出力を出し切る前に終わることがあるため、終了コードだけを設定する
+    process.exitCode = 1;
   }
+}
+
+// エラーを、スタックトレースを含まない要約にする
+function describeError(error, input) {
+  if (error instanceof yaml.YAMLException) {
+    // 複数ドキュメントや空の入力のエラーには位置（mark）が無い
+    const position = error.mark
+      ? ` (${error.mark.line + 1}:${error.mark.column + 1})`
+      : '';
+    return `${input}: ${error.reason}${position}`;
+  }
+
+  // fs のエラーの message は、対象のパスを含む
+  return error instanceof Error ? error.message : String(error);
 }
 
 // yargs v18 is ESM-only, so it must be loaded via dynamic import from this

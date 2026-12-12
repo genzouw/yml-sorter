@@ -1,4 +1,5 @@
 const execSync = require('child_process').execSync;
+const spawnSync = require('child_process').spawnSync;
 const fs = require('fs');
 
 const tmpDir = './tmp';
@@ -282,6 +283,91 @@ describe('help flag', () => {
     });
 
     return result.toString();
+  }
+});
+
+describe('failure', () => {
+  test('that a syntax error exits with 1', () => {
+    const input = writeInput('broken.yml', 'a: [1, 2\nb: 3\n');
+
+    const result = run(['--input', input]);
+
+    expectFailure(result, `${input}: deficient indentation (2:1)`);
+    expect(fs.readFileSync(input, 'utf-8')).toBe('a: [1, 2\nb: 3\n');
+  });
+
+  test('that a missing input file exits with 1', () => {
+    const result = run(['--input', `${tmpDir}/nope.yml`]);
+
+    expectFailure(
+      result,
+      `ENOENT: no such file or directory, open '${tmpDir}/nope.yml'`,
+    );
+  });
+
+  test('that a write failure exits with 1', () => {
+    const output = `${tmpDir}/no-such-dir/output.yml`;
+
+    const result = run(['--input', `${tmpDir}/simple.yml`, '--output', output]);
+
+    expectFailure(
+      result,
+      `ENOENT: no such file or directory, open '${output}'`,
+    );
+    expect(fs.readdirSync(tmpDir)).toEqual(['simple.yml']);
+    expect(fs.readFileSync(`${tmpDir}/simple.yml`, 'utf-8')).toBe(
+      fs.readFileSync(`${examplesDir}/simple.yml`, 'utf-8'),
+    );
+  });
+
+  test('that multiple documents exit with 1', () => {
+    const content = 'b: 1\na: 2\n---\nd: 3\nc: 4\n';
+    const input = writeInput('multi.yml', content);
+
+    const result = run(['--input', input]);
+
+    expectFailure(
+      result,
+      `${input}: expected a single document in the stream, but found more`,
+    );
+    expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+  });
+
+  test('that an empty file exits with 1', () => {
+    const input = writeInput('empty.yml', '');
+
+    const result = run(['--input', input]);
+
+    expectFailure(
+      result,
+      `${input}: expected a document, but the input is empty`,
+    );
+    expect(fs.readFileSync(input, 'utf-8')).toBe('');
+  });
+
+  test('that a failed dry run prints nothing to stdout', () => {
+    const input = writeInput('broken.yml', 'a: [1, 2\nb: 3\n');
+
+    const result = run(['--input', input, '--dry-run']);
+
+    expectFailure(result, `${input}: deficient indentation (2:1)`);
+    expect(result.stdout.toString()).toBe('');
+  });
+
+  function writeInput(name, content) {
+    const path = `${tmpDir}/${name}`;
+    fs.writeFileSync(path, content);
+    return path;
+  }
+
+  function run(args) {
+    return spawnSync(process.execPath, ['index.js', ...args]);
+  }
+
+  // 終了コードが 1 で、標準エラー出力が要約の 1 行だけ（スタックトレースを含まない）であることを確かめる
+  function expectFailure(result, message) {
+    expect(result.status).toBe(1);
+    expect(result.stderr.toString()).toBe(`${message}\n`);
   }
 });
 
