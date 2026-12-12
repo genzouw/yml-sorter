@@ -406,6 +406,7 @@ d: |
 `);
   });
 
+  // 最初のキー（jobs）が変わらないため、先頭のコメントの後に空行は入らない
   test('that 3.10 in a flow sequence is kept', () => {
     const input = writeInput(
       'ci.yml',
@@ -422,7 +423,6 @@ jobs:
     runSorter(['--input', input]);
 
     expect(fs.readFileSync(input, 'utf-8')).toBe(`# Python のテスト
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -509,6 +509,30 @@ jobs:
     runSorter(['--input', input]);
 
     expect(fs.readFileSync(input, 'utf-8')).toBe(once);
+  });
+
+  // 並べ替え済みのファイルを pre-commit や CI でもう一度通しても、コメントの位置が変わらないこと
+  test.each([
+    [
+      // 1 回目で先頭に来た api のコメントを、2 回目にファイルの説明として扱わない
+      'a key that comes first',
+      'name: app\n# about api\napi: v1\n',
+      '# about api\napi: v1\nname: app\n',
+    ],
+    [
+      // 要素のマッピングで先頭に来たキーのコメントは、1 回目から - の行の上に書く
+      'a key that comes first in an item of a sequence',
+      'steps:\n  - name: Build\n    # キャッシュのキー\n    id: build\n    run: make\n',
+      'steps:\n  # キャッシュのキー\n  - id: build\n    name: Build\n    run: make\n',
+    ],
+  ])('that the comment of %s stays when sorted again', (_, content, sorted) => {
+    const input = writeInput('again.yml', content);
+
+    runSorter(['--input', input]);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
   });
 });
 

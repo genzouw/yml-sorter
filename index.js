@@ -65,9 +65,11 @@ function sortYaml(source, indent) {
     throw new Error('the input has no YAML document');
   }
 
-  keepLeadingComment(doc);
+  const first = firstKey(doc.contents);
   keepNestedComments(doc);
   YAML.visit(doc, { Map: (_, map) => sortItems(map) });
+  keepLeadingComment(doc, first);
+  keepSeqItemComments(doc);
 
   // 並べ替えで別名（*name）がアンカー（&name）より前に来ると、toString が例外を投げる
   const sorted = doc.toString({
@@ -104,16 +106,44 @@ function scalarSource(item) {
 }
 
 // ファイルの先頭のコメントは、ファイル全体の説明（ライセンスやエディタの設定など）であることが多いため、
-// 先頭に残す。空行で区切られていない先頭のコメントは最初のキーのコメントとして読まれ、
-// そのままではキーと一緒に移動する
-function keepLeadingComment(doc) {
-  const key = firstKey(doc.contents);
-  if (doc.commentBefore || !key?.commentBefore) {
+// 先頭に残す。空行で区切られていない先頭のコメントは最初のキー（key）のコメントとして読まれ、
+// そのままではキーと一緒に移動する。
+// 並べ替えても最初のキーが変わらないときは、コメントはそのキーの上に残るため、付け替えない。
+// 付け替えると後に空行が入り、前回の並べ替えで先頭に来たキーのコメントが、ファイルの説明に変わる
+function keepLeadingComment(doc, key) {
+  if (
+    doc.commentBefore ||
+    !key?.commentBefore ||
+    firstKey(doc.contents) === key
+  ) {
     return;
   }
 
   doc.commentBefore = key.commentBefore;
   key.commentBefore = undefined;
+}
+
+// シーケンスの要素のマッピングでは、yaml は最初のキーの上のコメントを - の行に書き（- # コメント）、
+// 読むときは - の行のコメントを要素のコメントとして - の行の上に書く。そのため、並べ替えで先頭に来たキーの
+// コメントは、もう一度並べ替えると位置が変わる。2 回目と同じ形になるよう、初めから要素のコメントにする
+function keepSeqItemComments(doc) {
+  YAML.visit(doc, {
+    Seq: (_, seq) => {
+      if (seq.flow) {
+        return;
+      }
+      for (const item of seq.items) {
+        const key =
+          YAML.isMap(item) && !item.flow ? item.items[0]?.key : undefined;
+        if (YAML.isNode(key) && key.commentBefore) {
+          item.commentBefore = [item.commentBefore, key.commentBefore]
+            .filter(Boolean)
+            .join('\n');
+          key.commentBefore = undefined;
+        }
+      }
+    },
+  });
 }
 
 // 最上位がマッピングのとき、その最初のキーのノードを返す
