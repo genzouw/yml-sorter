@@ -40,6 +40,8 @@ With love from 42.nl
   So is a comment above a key of such a mapping, when sorting puts the key first.
   The comments at the top of the file stay at the top.
   If sorting changes the first key, a blank line is written after them, so that they are not read as the comment of the new first key.
+  If they include a blank line, the comments after the last blank line are the comment of the first key, and move with the key.
+  This is also true after `---`.
 - The notation of values written on one line.
   `3.10`, `12345678901234567890`, `0o755`, `yes`, `~` and quoted strings, including escapes such as `"\u200b"`, are written as they are in the input.
 - `0755` stays `0755`.

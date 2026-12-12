@@ -534,6 +534,42 @@ jobs:
 
     expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
   });
+
+  // 先頭のコメントのうち、最後の空行より後ろは最初のキーと一緒に移動し、それより前は先頭に残って後に空行が入る
+  test.each([
+    [
+      // yaml は --- の後のコメントを、最初のキーではなく、最上位のマッピング自体のコメントとして読む
+      'a file that starts with ---',
+      '---\n# Server settings\nserver:\n  port: 8080\ndatabase:\n  host: db\n',
+      '---\n# Server settings\n\ndatabase:\n  host: db\nserver:\n  port: 8080\n',
+    ],
+    [
+      // yaml は空行をはさんだコメント全体を、最初のキーのコメントとして読む
+      'a file whose comment is followed by a blank line and the comment of the first key',
+      '# Copyright 2026\n\n# Server settings\nserver:\n  port: 8080\n# Database settings\ndatabase:\n  host: db\n',
+      '# Copyright 2026\n\n# Database settings\ndatabase:\n  host: db\n# Server settings\nserver:\n  port: 8080\n',
+    ],
+    [
+      'a file that starts with --- and has a blank line between the comments',
+      '---\n# Copyright 2026\n\n# Server settings\nserver: 1\ndatabase: 2\n',
+      '---\n# Copyright 2026\n\ndatabase: 2\n# Server settings\nserver: 1\n',
+    ],
+    [
+      // yaml は、アンカーの行より上のコメントを最初のキーのコメントとして、下のコメントをマッピングのコメントとして読む。
+      // どちらもアンカーの行の上に書かれ、最初のキー（b）とは一緒に移動しない
+      'a file whose top-level mapping has an anchor',
+      '# Copyright 2026\n&top\n# Settings\nb: 1\na: 2\n',
+      '# Copyright 2026\n# Settings\n\n&top\na: 2\nb: 1\n',
+    ],
+  ])('that the comments at the top of %s are kept', (_, content, sorted) => {
+    const input = writeInput('leading.yml', content);
+
+    runSorter(['--input', input]);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+  });
 });
 
 describe('values', () => {

@@ -107,22 +107,42 @@ function scalarSource(item) {
 }
 
 // ファイルの先頭のコメントは、ファイル全体の説明（ライセンスやエディタの設定など）であることが多いため、
-// 先頭に残す。空行で区切られていない先頭のコメントは最初のキー（key）のコメントとして読まれ、
-// そのままではキーと一緒に移動する。
+// 先頭に残し、後に空行を書く。ただし、最後の空行より後ろのコメントは、最初のキー（key）の説明として
+// キーと一緒に移動させる。空行の無い先頭のコメントは、すべてファイルの説明として扱う。
+// yaml は先頭のコメントを、--- の後では最上位のマッピング自体のコメントとして読み、それ以外では
+// 最初のキーのコメントとして読む。最上位のマッピングのアンカーやタグを書いた行があると、その行より上を
+// 最初のキーの、下をマッピングのコメントとして読むため、書かれた順につないでから分ける。
+// --- の無いファイルで、最初のキーの直前に空行があるときは、コメントを文書のコメントとして読む。
+// yaml はその後に空行を書くため、付け替えない。
 // 並べ替えても最初のキーが変わらないときは、コメントはそのキーの上に残るため、付け替えない。
 // 付け替えると後に空行が入り、前回の並べ替えで先頭に来たキーのコメントが、ファイルの説明に変わる。
 // 最上位がマッピングでないときや空のときは、key も並べ替えの後の最初のキーも undefined で、最初の条件で返る
 function keepLeadingComment(doc, key) {
-  if (
-    firstKey(doc.contents) === key ||
-    doc.commentBefore ||
-    !key.commentBefore
-  ) {
+  const map = doc.contents;
+  if (firstKey(map) === key) {
     return;
   }
 
-  doc.commentBefore = key.commentBefore;
-  key.commentBefore = undefined;
+  const [header, own] = splitAtLastBlankLine(
+    [key.commentBefore, map.commentBefore].filter(Boolean).join('\n'),
+  );
+  // マッピングのコメントは --- の後に書かれる。末尾の空の行が、コメントの後の空行として書かれる
+  map.commentBefore = header && `${header}\n`;
+  key.commentBefore = own;
+}
+
+// コメントを、最後の空行より前（ファイルの説明）と後ろ（最初のキーの説明）に分ける。
+// コメントは 1 行ずつ改行でつないだもので、空行は空の行になる
+function splitAtLastBlankLine(comment) {
+  const lines = comment.split('\n');
+  const blank = lines.lastIndexOf('');
+  if (blank === -1) {
+    return [comment, undefined];
+  }
+  return [
+    lines.slice(0, blank).join('\n') || undefined,
+    lines.slice(blank + 1).join('\n') || undefined,
+  ];
 }
 
 // シーケンスの要素のマッピングでは、yaml は最初のキーの上のコメントを - の行に書き（- # コメント）、
