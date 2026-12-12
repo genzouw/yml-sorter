@@ -34,6 +34,9 @@ With love from 42.nl
 
 - Comments.
   A comment above a key moves with the key, and a comment at the end of a line moves with the line.
+  This is also true in a nested mapping: a comment above its first key moves with that key, and a comment at the end of the line of its parent key (`env: # comment`) stays on that line.
+  If the nested mapping has an anchor or a tag (`base: &base # comment`), the anchor or the tag is written on the next line, so that the comment stays on the line of the key.
+  A comment at the end of a `-` line followed by a mapping (`- # comment`) is written above the `-` line.
   The comments at the top of the file stay at the top, followed by a blank line.
 - The notation of values.
   `3.10`, `12345678901234567890`, `0o755`, `yes`, `~` and quoted strings are written as they are in the input.

@@ -33,10 +33,12 @@ function sortYamlFile(argv) {
 function sortYaml(source, indent) {
   // failsafe スキーマで読むと、スカラーは書かれた文字列のまま扱われ、書き出しでも表記が変わらない。
   // このスキーマでは 1 と "1" のように別のキーが同じ文字列になるため、ここでは重複を許し、
-  // 本当の重複キーは assertSameValues の読み込みでエラーにする
+  // 本当の重複キーは assertSameValues の読み込みでエラーにする。
+  // keepSourceTokens は、コメントが親のキーの行にあるかを見分けるために使う（keepNestedComments）
   const doc = YAML.parseDocument(source, {
     schema: 'failsafe',
     uniqueKeys: false,
+    keepSourceTokens: true,
   });
   if (doc.errors.length > 0) {
     const [error] = doc.errors;
@@ -49,6 +51,7 @@ function sortYaml(source, indent) {
   }
 
   keepLeadingComment(doc);
+  keepNestedComments(doc);
   YAML.visit(doc, { Map: (_, map) => sortItems(map) });
 
   // 並べ替えで別名（*name）がアンカー（&name）より前に来ると、toString が例外を投げる
@@ -77,6 +80,41 @@ function keepLeadingComment(doc) {
 // 最上位がマッピングのとき、その最初のキーのノードを返す
 function firstKey(node) {
   return YAML.isMap(node) ? node.items[0]?.key : undefined;
+}
+
+// キーの値が入れ子のマッピングのとき、親のキーの行末のコメント（a: # コメント）と、最初のキーの上のコメントは、
+// どちらもマッピング自体のコメントとして読まれ、並べ替えてもマッピングの先頭に残る。
+// 行末のコメントは親のキーに、上のコメントは最初のキーに付け直し、それぞれのキーと一緒に移動させる
+function keepNestedComments(doc) {
+  YAML.visit(doc, {
+    Pair: (_, pair) => {
+      const map = pair.value;
+      if (YAML.isMap(map) && !map.flow && map.commentBefore) {
+        moveMapComment(pair, map);
+      }
+    },
+  });
+}
+
+// マッピングのコメントは、コメントを 1 行ずつ改行でつないだもので、空行を空の行として含む。
+// 親のキーの行にコメントがあれば、それが先頭の行になる
+function moveMapComment(pair, map) {
+  const lines = map.commentBefore.split('\n');
+  if (hasLineComment(pair.srcToken.sep)) {
+    pair.key.comment = lines.shift();
+  }
+  const above = lines.join('\n');
+  if (above) {
+    const { key } = map.items[0];
+    key.commentBefore = [above, key.commentBefore].filter(Boolean).join('\n');
+  }
+  map.commentBefore = undefined;
+}
+
+// キーの後ろのトークンのうち、最初の改行より前（親のキーの行）にコメントがあるか
+function hasLineComment(sep) {
+  const newline = sep.findIndex((token) => token.type === 'newline');
+  return sep.slice(0, newline).some((token) => token.type === 'comment');
 }
 
 // キーの文字列の UTF-16 コード単位の順（従来の js-yaml の sortKeys と同じ順）に並べ替える。

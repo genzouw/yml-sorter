@@ -393,6 +393,43 @@ jobs:
     );
   });
 
+  // 入れ子のマッピングの最初のキーの上のコメントと、親のキーの行末のコメントは、yaml ではマッピング自体の
+  // コメントとして読まれる。前者はキーと一緒に移動し、後者は親のキーの行に残る
+  test.each([
+    [
+      'a comment above the first key of a nested mapping',
+      'env:\n  # 本番では Secret から注入する\n  DB_PASSWORD: dummy\n  API_URL: http://localhost\n',
+      'env:\n  API_URL: http://localhost\n  # 本番では Secret から注入する\n  DB_PASSWORD: dummy\n',
+    ],
+    [
+      'a comment at the end of the line of the parent key',
+      'a: # inline\n  z: 1\n  c: 2\n',
+      'a: # inline\n  c: 2\n  z: 1\n',
+    ],
+    [
+      'both comments in a mapping nested twice',
+      'a:\n  # about b\n  b: # inline\n    # about z\n    z: 1\n    c: 2\n  a: 0\n',
+      'a:\n  a: 0\n  # about b\n  b: # inline\n    c: 2\n    # about z\n    z: 1\n',
+    ],
+    [
+      'a comment followed by a blank line',
+      'env:\n  # about B\n\n  B: 1\n  A: 2\n',
+      'env:\n  A: 2\n  # about B\n\n  B: 1\n',
+    ],
+    [
+      // コメントを親のキーの行に残すため、アンカーは次の行に書かれる
+      'a comment at the end of the line of a mapping with an anchor',
+      'a: &base # 共通の設定\n  z: 1\n  c: 2\nb: *base\n',
+      'a: # 共通の設定\n  &base\n  c: 2\n  z: 1\nb: *base\n',
+    ],
+  ])('that %s is kept with its key', (_, content, expected) => {
+    const input = writeInput('nested.yml', content);
+
+    runSorter(['--input', input]);
+
+    expect(fs.readFileSync(input, 'utf-8')).toBe(expected);
+  });
+
   test('that a long string is not folded', () => {
     const long = 'word '.repeat(30).trim();
     const input = writeInput('long.yml', `b: ${long}\na: 1\n`);
