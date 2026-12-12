@@ -65,16 +65,18 @@ function sortYaml(source, indent) {
 // 先頭に残す。空行で区切られていない先頭のコメントは最初のキーのコメントとして読まれ、
 // そのままではキーと一緒に移動する
 function keepLeadingComment(doc) {
-  const map = doc.contents;
-  if (doc.commentBefore || !YAML.isMap(map) || map.items.length === 0) {
+  const key = firstKey(doc.contents);
+  if (doc.commentBefore || !key?.commentBefore) {
     return;
   }
 
-  const { key } = map.items[0];
-  if (YAML.isNode(key) && key.commentBefore) {
-    doc.commentBefore = key.commentBefore;
-    key.commentBefore = undefined;
-  }
+  doc.commentBefore = key.commentBefore;
+  key.commentBefore = undefined;
+}
+
+// 最上位がマッピングのとき、その最初のキーのノードを返す
+function firstKey(node) {
+  return YAML.isMap(node) ? node.items[0]?.key : undefined;
 }
 
 // キーの文字列の UTF-16 コード単位の順（従来の js-yaml の sortKeys と同じ順）に並べ替える。
