@@ -28,3 +28,17 @@ Examples:
 
 With love from 42.nl
 ```
+
+# Exit status
+
+yml-sorter exits with 0 when it has sorted the file, or printed the result with `--dry-run`.
+
+It exits with 1 and prints the reason to stderr in the following cases:
+
+- The input is not valid YAML.
+- The input file does not exist, or cannot be read.
+- The output file cannot be written.
+- The input has more than one document.
+- The input is empty, or has only comments.
+  js-yaml rejects an input that has no document.
+- The required `--input` option is missing.

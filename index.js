@@ -7,6 +7,9 @@ const fs = require('node:fs');
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
 function sortYamlFile(argv) {
+  // 失敗したときにエラーの表示に使うファイル。書き込みの直前に出力先へ切り替える
+  let file = argv.input;
+
   try {
     const doc = yaml.load(fs.readFileSync(argv.input, 'utf8'));
 
@@ -15,17 +18,39 @@ function sortYamlFile(argv) {
     if (argv['dry-run']) {
       console.log(sorted);
     } else {
-      const output = argv.output ? argv.output : argv.input;
+      file = argv.output ? argv.output : argv.input;
 
-      fs.writeFile(output, sorted, (error) => {
-        if (error) {
-          return console.error(error);
-        }
-      });
+      // 書き込みの失敗も下の catch で受けるため、同期版を使う
+      fs.writeFileSync(file, sorted);
     }
   } catch (error) {
-    console.error(error);
+    console.error(describeError(error, file));
+    // process.exit() は標準出力を出し切る前に終わることがあるため、終了コードだけを設定する
+    process.exitCode = 1;
   }
+}
+
+// エラーを、スタックトレースを含まない要約にする
+function describeError(error, file) {
+  if (error instanceof yaml.YAMLException) {
+    return describeYamlError(error, file);
+  }
+
+  // fs のエラーの message がパスを含むのは、error.path があるとき（open の失敗など）だけ。
+  // read・write の失敗（ディレクトリを読んだときの EISDIR など）は含まないため、ファイル名を前に付ける
+  if (error instanceof Error) {
+    return error.path ? error.message : `${file}: ${error.message}`;
+  }
+  return `${file}: ${String(error)}`;
+}
+
+// YAML のエラーを「<ファイル>: <原因> (<行>:<列>)」にする
+function describeYamlError(error, file) {
+  // 複数ドキュメントや空の入力のエラーには位置（mark）が無い
+  const position = error.mark
+    ? ` (${error.mark.line + 1}:${error.mark.column + 1})`
+    : '';
+  return `${file}: ${error.reason}${position}`;
 }
 
 // yargs v18 is ESM-only, so it must be loaded via dynamic import from this
