@@ -14,12 +14,12 @@
   "license": "ISC",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/42BV/yml-sorter.git"
+    "url": "git+https://github.com/genzouw/yml-sorter.git"
   },
   "bugs": {
-    "url": "https://github.com/42BV/yml-sorter/issues"
+    "url": "https://github.com/genzouw/yml-sorter/issues"
   },
-  "homepage": "https://github.com/42BV/yml-sorter#readme",
+  "homepage": "https://github.com/genzouw/yml-sorter#readme",
   "keywords": ["yml", "sort", "alphabetically"],
   "author": "Maarten Hus",
   "engines": {
