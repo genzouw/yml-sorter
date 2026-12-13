@@ -5,9 +5,21 @@ This is a tool which allows you to sort yml files via a CLI.
 It changes only the order of the keys.
 It reads the file with [yaml](https://github.com/eemeli/yaml), and reorders the keys of each mapping in the syntax tree, so the rest of the file stays as written.
 
+This repository is a fork of [42BV/yml-sorter](https://github.com/42BV/yml-sorter).
+The `yml-sorter` package on npm is the original project's version 1.3.0, published in 2021.
+It pins js-yaml 4.0.0, which has known vulnerabilities, and does not include the updates made in this repository.
+
 # Installation
 
-`npm install -g yml-sorter`
+Install from this repository. Node.js 22 or later and git are required.
+
+`npm install -g github:genzouw/yml-sorter`
+
+To update, run the same command again.
+`npm update -g` replaces this package with the original project's version 1.3.0 from npm, without any warning.
+If that happens, run the installation command above again.
+
+`npm install -g yml-sorter` installs the original project's package from npm, not this repository.
 
 # Usage
 
@@ -87,3 +99,17 @@ yml-sorter prints an error and leaves the file unchanged in the following cases:
 The check takes longer for a file with many aliases.
 To resolve each alias, yaml searches the anchors and aliases before it from the start of the file, so the time grows with the square of the number of aliases.
 For example, a file with 20,000 aliases takes several seconds.
+
+# Exit status
+
+yml-sorter exits with 0 when it has sorted the file, or printed the result with `--dry-run`.
+
+It exits with 1 and prints the reason to stderr in the following cases:
+
+- The input is not valid YAML.
+- The input file does not exist, or cannot be read.
+- The output file cannot be written.
+- The input has more than one document.
+- The input is empty, or has only comments.
+- Another case in [Inputs that yml-sorter does not write](#inputs-that-yml-sorter-does-not-write) applies.
+- The required `--input` option is missing.

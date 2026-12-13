@@ -961,6 +961,136 @@ function runSorter(args, options) {
   return spawnSync(process.execPath, ['index.js', ...args], options);
 }
 
+describe('failure', () => {
+  test('that a syntax error exits with 1', () => {
+    const input = writeInput('broken.yml', 'a: [1, 2\nb: 3\n');
+
+    const result = run(['--input', input]);
+
+    expectFailure(
+      result,
+      `${input}: Flow sequence in block collection must be sufficiently indented and end with a ] (2:1)`,
+    );
+    expect(fs.readFileSync(input, 'utf-8')).toBe('a: [1, 2\nb: 3\n');
+  });
+
+  // 表示のファイルを出力先へ切り替えるのは書き込みの直前のため、それより前の失敗は入力ファイルの名前で出る
+  test('that a syntax error with --output names the input file', () => {
+    const input = writeInput('broken.yml', 'a: [1, 2\nb: 3\n');
+    const output = `${tmpDir}/output.yml`;
+
+    const result = run(['--input', input, '--output', output]);
+
+    expectFailure(
+      result,
+      `${input}: Flow sequence in block collection must be sufficiently indented and end with a ] (2:1)`,
+    );
+    expect(fs.existsSync(output)).toBe(false);
+  });
+
+  test('that a missing input file exits with 1', () => {
+    const result = run(['--input', `${tmpDir}/nope.yml`]);
+
+    expectFailure(
+      result,
+      `ENOENT: no such file or directory, open '${tmpDir}/nope.yml'`,
+    );
+  });
+
+  test('that a write failure exits with 1', () => {
+    const output = `${tmpDir}/no-such-dir/output.yml`;
+
+    const result = run(['--input', `${tmpDir}/simple.yml`, '--output', output]);
+
+    expectFailure(
+      result,
+      `ENOENT: no such file or directory, open '${output}'`,
+    );
+    expect(fs.readdirSync(tmpDir)).toEqual(['simple.yml']);
+    expect(fs.readFileSync(`${tmpDir}/simple.yml`, 'utf-8')).toBe(
+      fs.readFileSync(`${examplesDir}/simple.yml`, 'utf-8'),
+    );
+  });
+
+  // ディレクトリは open に成功して read で失敗するため、エラーの message にパスが入らない
+  test('that a directory as input exits with 1 and names it', () => {
+    const result = run(['--input', tmpDir]);
+
+    expectFailure(
+      result,
+      `${tmpDir}: EISDIR: illegal operation on a directory, read`,
+    );
+  });
+
+  // /dev/full は open に成功して write が ENOSPC で失敗するため、エラーの message にパスが入らない。
+  // /dev/full が無い環境（macOS など）では実行しない
+  const testWithDevFull = fs.existsSync('/dev/full') ? test : test.skip;
+
+  testWithDevFull('that a failed write names the output file', () => {
+    const result = run([
+      '--input',
+      `${tmpDir}/simple.yml`,
+      '--output',
+      '/dev/full',
+    ]);
+
+    expectFailure(result, '/dev/full: ENOSPC: no space left on device, write');
+    expect(fs.readFileSync(`${tmpDir}/simple.yml`, 'utf-8')).toBe(
+      fs.readFileSync(`${examplesDir}/simple.yml`, 'utf-8'),
+    );
+  });
+
+  test('that multiple documents exit with 1', () => {
+    const content = 'b: 1\na: 2\n---\nd: 3\nc: 4\n';
+    const input = writeInput('multi.yml', content);
+
+    const result = run(['--input', input]);
+
+    expectFailure(
+      result,
+      `${input}: the input has more than one YAML document`,
+    );
+    expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+  });
+
+  test('that an empty file exits with 1', () => {
+    const input = writeInput('empty.yml', '');
+
+    const result = run(['--input', input]);
+
+    expectFailure(result, `${input}: the input has no YAML document`);
+    expect(fs.readFileSync(input, 'utf-8')).toBe('');
+  });
+
+  test('that a failed dry run prints nothing to stdout', () => {
+    const input = writeInput('broken.yml', 'a: [1, 2\nb: 3\n');
+
+    const result = run(['--input', input, '--dry-run']);
+
+    expectFailure(
+      result,
+      `${input}: Flow sequence in block collection must be sufficiently indented and end with a ] (2:1)`,
+    );
+    expect(result.stdout.toString()).toBe('');
+  });
+
+  function writeInput(name, content) {
+    const path = `${tmpDir}/${name}`;
+    fs.writeFileSync(path, content);
+    return path;
+  }
+
+  function run(args) {
+    return spawnSync(process.execPath, ['index.js', ...args]);
+  }
+
+  // 終了コードが 1 で、標準エラー出力が要約の 1 行だけ（スタックトレースを含まない）であることを確かめる
+  function expectFailure(result, message) {
+    expect(result.status).toBe(1);
+    expect(result.stderr.toString()).toBe(`${message}\n`);
+  }
+});
+
 const examplesDir = './examples';
 
 // Clears / creates tmp directory and copies all examples so they

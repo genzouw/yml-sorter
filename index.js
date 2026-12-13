@@ -28,22 +28,24 @@ const FLOAT_EXP_1_1 =
 // for a dry run). Extracted from the bootstrap below so that the async entry
 // point stays small.
 function sortYamlFile(argv) {
+  // 失敗したときにエラーの表示に使うファイル。書き込みの直前に出力先へ切り替える
+  let file = argv.input;
+
   try {
     const sorted = sortYaml(fs.readFileSync(argv.input, 'utf8'), argv.indent);
 
     if (argv['dry-run']) {
       console.log(sorted);
     } else {
-      const output = argv.output ? argv.output : argv.input;
+      file = argv.output ? argv.output : argv.input;
 
-      fs.writeFile(output, sorted, (error) => {
-        if (error) {
-          return console.error(error);
-        }
-      });
+      // 書き込みの失敗も下の catch で受けるため、同期版を使う
+      fs.writeFileSync(file, sorted);
     }
   } catch (error) {
-    console.error(error);
+    console.error(describeError(error, file));
+    // process.exit() は標準出力を出し切る前に終わることがあるため、終了コードだけを設定する
+    process.exitCode = 1;
   }
 }
 
@@ -598,6 +600,26 @@ function aliasSources(doc) {
     },
   });
   return sources;
+}
+
+// エラーを、スタックトレースを含まない要約にする
+function describeError(error, file) {
+  // fs のエラーの message がパスを含むのは、error.path があるとき（open の失敗など）だけ。
+  // read・write の失敗（ディレクトリを読んだときの EISDIR など）は含まないため、ファイル名を前に付ける
+  if (error instanceof Error) {
+    return error.path ? error.message : describeMessage(error.message, file);
+  }
+  return `${file}: ${String(error)}`;
+}
+
+// 「<ファイル>: <原因> (<行>:<列>)」にする。yaml のエラーの message は「<原因> at line <行>, column <列>:」の
+// 後に該当箇所の抜粋が続くため、抜粋を除く。値の検証のエラーは、yaml の message を後ろに含む
+function describeMessage(message, file) {
+  const summary = message.replace(
+    / at line (\d+), column (\d+):\n[\s\S]*$/,
+    ' ($1:$2)',
+  );
+  return `${file}: ${summary}`;
 }
 
 // yargs v18 is ESM-only, so it must be loaded via dynamic import from this
