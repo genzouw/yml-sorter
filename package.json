@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "yargs": "18.2.0"
+    "yargs": "18.2.1"
   },
   "devDependencies": {
     "jest": "30.5.2",
