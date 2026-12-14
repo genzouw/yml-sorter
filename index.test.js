@@ -895,6 +895,7 @@ describe('inputs that are left unchanged', () => {
 
     const result = runSorter(['--input', input]);
 
+    expect(result.status).toBe(1);
     expect(result.stderr.toString()).toContain(message);
     expect(fs.readFileSync(input, 'utf-8')).toBe(content);
   });
@@ -908,6 +909,7 @@ describe('inputs that are left unchanged', () => {
 
       const result = runSorter(['--input', input, '--indent', indent]);
 
+      expect(result.status).toBe(1);
       expect(result.stderr.toString()).toContain(
         '"indent" option must be a positive integer',
       );
