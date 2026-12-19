@@ -1,25 +1,16 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "dependencyDashboard": false,
-  "extends": [
-    "config:recommended",
-    "helpers:pinGitHubActionDigests"
-  ],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "semanticCommits": "enabled",
   "semanticCommitScope": "deps",
   "timezone": "Asia/Tokyo",
-  "schedule": [
-    "* 0-4 * * *"
-  ],
+  "schedule": ["* 0-4 * * *"],
   "minimumReleaseAge": "3 days",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "prConcurrentLimit": 10,
-  "labels": [
-    "dependencies"
-  ],
-  "reviewers": [
-    "genzouw"
-  ],
+  "labels": ["dependencies"],
+  "reviewers": ["genzouw"],
   "vulnerabilityAlerts": {
     "description": [
       "脆弱性修正は minimumReleaseAge と schedule の対象外にして即時 PR にする。",
@@ -27,9 +18,7 @@
     ],
     "minimumReleaseAge": null,
     "schedule": [],
-    "addLabels": [
-      "security"
-    ]
+    "addLabels": ["security"]
   },
   "packageRules": [
     {
@@ -38,30 +27,19 @@
         "config:recommended に含まれる :semanticPrefixFixDepsChoreOthers は本番依存を fix にするが、",
         "fix は release 生成ツールがリリース対象として扱うため、Dependabot 時代と同じ chore に固定する。"
       ],
-      "matchPackageNames": [
-        "*"
-      ],
+      "matchPackageNames": ["*"],
       "semanticCommitType": "chore"
     },
     {
       "description": "GitHub Actions の更新のプレフィックスとラベル (Dependabot の commit-message.prefix と同じ)",
-      "matchManagers": [
-        "github-actions"
-      ],
+      "matchManagers": ["github-actions"],
       "semanticCommitType": "ci",
-      "addLabels": [
-        "github-actions"
-      ]
+      "addLabels": ["github-actions"]
     },
     {
       "description": "npm / bun の更新には npm ラベルを付ける",
-      "matchManagers": [
-        "npm",
-        "bun"
-      ],
-      "addLabels": [
-        "npm"
-      ]
+      "matchManagers": ["npm", "bun"],
+      "addLabels": ["npm"]
     }
   ]
 }
