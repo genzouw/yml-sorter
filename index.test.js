@@ -1059,8 +1059,7 @@ describe('failure', () => {
 
       const result = spawnSync('sh', [
         '-c',
-        'ulimit -f 2; exec "$0" index.js --input "$1"',
-        process.execPath,
+        'ulimit -f 2; exec node index.js --input "$0"',
         input,
       ]);
 
