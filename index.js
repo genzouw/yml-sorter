@@ -1,7 +1,9 @@
 #! /usr/bin/env node
 
 const YAML = require('yaml');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 
 // 値の検証で、別名とマージキーを展開した後に比べるノードの数の上限。
@@ -40,12 +42,63 @@ function sortYamlFile(argv) {
       file = argv.output ? argv.output : argv.input;
 
       // 書き込みの失敗も下の catch で受けるため、同期版を使う
-      fs.writeFileSync(file, sorted);
+      writeFileAtomically(file, sorted);
     }
   } catch (error) {
     console.error(describeError(error, file));
     // process.exit() は標準出力を出し切る前に終わることがあるため、終了コードだけを設定する
     process.exitCode = 1;
+  }
+}
+
+// 既存の通常ファイルへは、同じディレクトリの一時ファイルに書いてから rename で置き換える。
+// fs.writeFileSync は開いた時点で中身を切り詰めるため、書き込みの途中で失敗する（ENOSPC など）と、
+// 元の内容が失われ、YAML として読める途中までの内容が残ることがある。
+// シンボリックリンクはリンク先を置き換え、リンクそのものは残す。置き換え後のファイルは元のモードを引き継ぐ。
+// 所有者は引き継がない（一般のユーザーは所有者を変えられないため）。
+// 出力先がまだ無い場合と、通常ファイルでない場合（/dev/full など）は、置き換える元が無いため直接書く。
+// ハードリンクされたファイルは、置き換えると他の名前に反映されずリンクが切れるため、直接書く
+function writeFileAtomically(file, content) {
+  let target;
+  let mode;
+  try {
+    target = fs.realpathSync(file);
+    const stat = fs.statSync(target);
+    if (stat.isFile() && stat.nlink === 1) {
+      // rename は置かれたディレクトリの権限で成否が決まるため、ファイル自体を書けるかを先に確かめ、読み取り専用のファイルを書き換えない
+      fs.accessSync(file, fs.constants.W_OK);
+      mode = stat.mode & 0o7777;
+    }
+  } catch (error) {
+    // 出力先が無いときだけ直接書く。それ以外（ELOOP など）は、書き込みを試す前に失敗させる
+    if (error.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  if (mode === undefined) {
+    fs.writeFileSync(file, content);
+    return;
+  }
+
+  // 元の名前を含めないのは、名前の長さの上限に近いファイルでも一時ファイルを作れるようにするため
+  const temp = path.join(
+    path.dirname(target),
+    `.yml-sorter.${process.pid}.${crypto.randomUUID()}.tmp`,
+  );
+  try {
+    // wx は、同名の一時ファイルや、そこへ張られたシンボリックリンクを書き換えないため
+    fs.writeFileSync(temp, content, { flag: 'wx', mode });
+    // umask に削られた分を戻す
+    fs.chmodSync(temp, mode);
+    fs.renameSync(temp, target);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    // エラーの message に一時ファイルの名前が入らないようにする
+    if (error instanceof Error && error.path === temp) {
+      error.path = target;
+      error.message = error.message.replaceAll(temp, target);
+    }
+    throw error;
   }
 }
 

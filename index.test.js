@@ -1042,6 +1042,101 @@ describe('failure', () => {
     );
   });
 
+  // 書き込みの途中で失敗させるため、ulimit -f でファイルの大きさの上限を小さくする（sh の単位は 512 バイト）。
+  // 書き込みを fs.writeFileSync に戻すと、入力ファイルが切り詰められて落ちる
+  const testWithUlimit = process.platform === 'win32' ? test.skip : test;
+
+  testWithUlimit(
+    'that a write failing midway leaves the input file as it was',
+    () => {
+      const content = `${Array.from(
+        { length: 300 },
+        (_, i) => `k${String(i).padStart(3, '0')}: ${i}`,
+      )
+        .reverse()
+        .join('\n')}\n`;
+      const input = writeInput('big.yml', content);
+
+      const result = spawnSync('sh', [
+        '-c',
+        'ulimit -f 2; exec node index.js --input "$0"',
+        input,
+      ]);
+
+      expectFailure(result, `${input}: EFBIG: file too large, write`);
+      expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+      expect(fs.readdirSync(tmpDir).sort()).toEqual(
+        fs.readdirSync(examplesDir).concat('big.yml').sort(),
+      );
+    },
+  );
+
+  test('that overwriting keeps the mode of the input file', () => {
+    const input = writeInput('mode.yml', 'b: 1\na: 2\n');
+    // umask 022 で 644 に削られるモードにして、削られた分を chmod で戻していることを確かめる
+    fs.chmodSync(input, 0o664);
+
+    const result = run(['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
+    expect(fs.statSync(input).mode & 0o7777).toBe(0o664);
+    expect(fs.readdirSync(tmpDir)).not.toContainEqual(
+      expect.stringMatching(/\.tmp$/),
+    );
+  });
+
+  test('that overwriting through a symlink replaces the target and keeps the link', () => {
+    const target = writeInput('target.yml', 'b: 1\na: 2\n');
+    const link = `${tmpDir}/link.yml`;
+    fs.symlinkSync('target.yml', link);
+
+    const result = run(['--input', link]);
+
+    expect(result.status).toBe(0);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(target, 'utf-8')).toBe('a: 2\nb: 1\n');
+  });
+
+  // root はファイルの書き込み権限に関わらず書けるため、確かめられない
+  const testAsNonRoot =
+    process.platform === 'win32' || process.getuid() === 0 ? test.skip : test;
+
+  testAsNonRoot('that a read-only input file is not overwritten', () => {
+    const content = 'b: 1\na: 2\n';
+    const input = writeInput('ro.yml', content);
+    fs.chmodSync(input, 0o444);
+
+    const result = run(['--input', input]);
+
+    expectFailure(result, `EACCES: permission denied, access '${input}'`);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+  });
+
+  test('that overwriting a hard-linked file keeps the link', () => {
+    const input = writeInput('hard.yml', 'b: 1\na: 2\n');
+    const other = `${tmpDir}/hard2.yml`;
+    fs.linkSync(input, other);
+
+    const result = run(['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(other, 'utf-8')).toBe('a: 2\nb: 1\n');
+    expect(fs.statSync(input).nlink).toBe(2);
+  });
+
+  test('that overwriting a file with a very long name works', () => {
+    const input = writeInput(
+      `${'a'.repeat(248)}.yml`.slice(-251),
+      'b: 1\na: 2\n',
+    );
+
+    const result = run(['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
+  });
+
   test('that multiple documents exit with 1', () => {
     const content = 'b: 1\na: 2\n---\nd: 3\nc: 4\n';
     const input = writeInput('multi.yml', content);
