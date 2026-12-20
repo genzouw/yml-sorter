@@ -27,3 +27,19 @@ jobs:
         env:
           CI: true
           TZ: Europe/Amsterdam
+      # README の手順（npm install -g）と同じく、同梱物から bin を作って実行できることを確かめる。
+      # 作業ツリーの index.js を直接実行するテストでは、files や bin の破損を検出できない。
+      - name: Install the packed package into an empty prefix and run it
+        env:
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/empty-npmrc
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/empty-npm-cache
+          PREFIX: ${{ runner.temp }}/yml-sorter-prefix
+          PACK_DIR: ${{ runner.temp }}/yml-sorter-pack
+        run: |
+          mkdir -p "$PACK_DIR"
+          : > "$NPM_CONFIG_USERCONFIG"
+          npm pack --pack-destination "$PACK_DIR"
+          npm install -g --prefix "$PREFIX" "$PACK_DIR"/yml-sorter-*.tgz
+          test -x "$PREFIX/bin/yml-sorter"
+          "$PREFIX/bin/yml-sorter" --version
+          "$PREFIX/bin/yml-sorter" --input examples/simple.yml --dry-run
