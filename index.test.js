@@ -760,6 +760,39 @@ jobs:
   });
 });
 
+describe('aliases that come before their anchors in key order', () => {
+  test.each([
+    [
+      // docker-compose の x- 拡張の書き方。キーの順では services が x-common より前になる
+      'in another mapping',
+      'x-common: &common\n  restart: always\nservices:\n  web:\n    <<: *common\n    image: nginx\n',
+      'x-common: &common\n  restart: always\nservices:\n  web:\n    <<: *common\n    image: nginx\n',
+    ],
+    ['in the same mapping', 'b: &x 1\na: *x\n', 'b: &x 1\na: *x\n'],
+    [
+      // 別名を含む a と c は、b のアンカーより後に出す。出せる要素のうちキーの順で前のものから出す
+      'with the other keys in key order',
+      'z: 0\nb: &x 1\nc: *x\na: *x\nd: 4\n',
+      'b: &x 1\na: *x\nc: *x\nd: 4\nz: 0\n',
+    ],
+    [
+      // アンカーを含む要素が、別のマッピングの深い所にある
+      'when the anchor is in a nested mapping',
+      'top:\n  z:\n    y: &x 1\n  a: *x\n',
+      'top:\n  z:\n    y: &x 1\n  a: *x\n',
+    ],
+  ])('that the anchor is moved before the alias %s', (_, content, sorted) => {
+    const input = writeInput('anchors.yml', content);
+
+    const result = runSorter(['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+    runSorter(['--input', input]);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(sorted);
+  });
+});
+
 describe('values', () => {
   // YAML 1.1 では、キーの y は真偽値の true と読まれる
   test.each([
@@ -843,12 +876,6 @@ const tooManyNodes =
 
 describe('inputs that are left unchanged', () => {
   test.each([
-    [
-      // docker-compose の x- 拡張の書き方。並べ替えると services の *default が &default より前に来る
-      'an alias that would come before its anchor',
-      'x-default: &default\n  restart: always\nservices:\n  web:\n    <<: *default\n    image: nginx\n',
-      'Unresolved alias (the anchor must be set before the alias): default',
-    ],
     [
       // 並べ替えると d の *x が指すアンカーが、a の &x から b の &x に変わる
       'an anchor defined twice',

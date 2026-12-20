@@ -84,11 +84,13 @@ function sortYaml(source, indent) {
   const first = firstKey(doc.contents);
   keepNestedComments(doc);
   keepCommentsWithOwners(doc);
-  YAML.visit(doc, { Map: (_, map) => sortItems(map) });
+  // 別名が無い文書では、アンカーと別名の関係を調べない
+  const sources = aliasSources(doc);
+  const links = sources.size > 0 ? sources : undefined;
+  YAML.visit(doc, { Map: (_, map) => sortItems(map, links) });
   keepLeadingComment(doc, first);
   keepSeqItemComments(doc);
 
-  // 並べ替えで別名（*name）がアンカー（&name）より前に来ると、toString が例外を投げる
   const sorted = doc.toString({
     indent,
     lineWidth: 0,
@@ -458,8 +460,10 @@ function joinComment(lines) {
 }
 
 // キーの文字列の UTF-16 コード単位の順（従来の js-yaml の sortKeys と同じ順）に並べ替える。
-// Array.prototype.sort は安定ソートのため、同じ文字列のキーは元の順に残る
-function sortItems(map) {
+// Array.prototype.sort は安定ソートのため、同じ文字列のキーは元の順に残る。
+// 別名（*name）を含む要素が、その別名が指すアンカー（&name）を含む要素より前に来る場合は、
+// orderByAnchors でアンカーを含む要素を前に出す。sources は別名ごとに指すノードを返す Map（別名が無ければ undefined）
+function sortItems(map, sources) {
   map.items.sort((a, b) => {
     const left = keyText(a.key);
     const right = keyText(b.key);
@@ -468,11 +472,126 @@ function sortItems(map) {
     }
     return left < right ? -1 : 1;
   });
+  if (sources) {
+    const ordered = orderByAnchors(map.items, sources);
+    map.items.splice(0, map.items.length, ...ordered);
+  }
 
   // 前の空行は要素に付いて移動するため、先頭に来た要素からは外す（親のキーの直後に空行を出さない）
   const { key } = map.items[0] ?? {};
   if (YAML.isNode(key)) {
     key.spaceBefore = false;
+  }
+}
+
+// キーの順に並んだ items を、別名を含む要素がそれが指すアンカーを含む要素より後に来るように並べ直す。
+// 元の文書では、別名はそれが指すアンカーより後にあるため、この条件を満たす並べ方が必ずある（循環しない）。
+// その中で、キーの順に最も近い並べ方を選ぶ。出せる要素（指すアンカーを含む要素が出し終わっている要素）のうち、
+// キーの順で最も前のものを順に出す。同じ要素の中のアンカーと別名は、その要素の中のマッピングが並べる
+function orderByAnchors(items, sources) {
+  const owners = new Map();
+  const aliases = items.map((item, index) => {
+    const found = [];
+    for (const node of [item.key, item.value]) {
+      if (!YAML.isNode(node)) {
+        continue;
+      }
+      YAML.visit(node, {
+        Node: (_, child) => {
+          if (YAML.isAlias(child)) {
+            found.push(child);
+          } else if (child.anchor) {
+            owners.set(child, index);
+          }
+        },
+      });
+    }
+    return found;
+  });
+
+  const followers = items.map(() => new Set());
+  const waiting = items.map(() => 0);
+  aliases.forEach((found, index) => {
+    for (const alias of found) {
+      const owner = owners.get(sources.get(alias));
+      if (
+        owner !== undefined &&
+        owner !== index &&
+        !followers[owner].has(index)
+      ) {
+        followers[owner].add(index);
+        waiting[index] += 1;
+      }
+    }
+  });
+  if (waiting.every((count) => count === 0)) {
+    return items;
+  }
+
+  const ready = new MinHeap();
+  waiting.forEach((count, index) => count === 0 && ready.push(index));
+  const ordered = [];
+  while (ready.size > 0) {
+    const index = ready.pop();
+    ordered.push(items[index]);
+    for (const follower of followers[index]) {
+      waiting[follower] -= 1;
+      if (waiting[follower] === 0) {
+        ready.push(follower);
+      }
+    }
+  }
+  if (ordered.length !== items.length) {
+    throw new Error('the aliases and anchors refer to each other');
+  }
+  return ordered;
+}
+
+// 数値の最小ヒープ
+class MinHeap {
+  #values = [];
+
+  get size() {
+    return this.#values.length;
+  }
+
+  push(value) {
+    const values = this.#values;
+    let i = values.push(value) - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (values[parent] <= value) {
+        break;
+      }
+      values[i] = values[parent];
+      i = parent;
+    }
+    values[i] = value;
+  }
+
+  pop() {
+    const values = this.#values;
+    const top = values[0];
+    const last = values.pop();
+    if (values.length > 0) {
+      let i = 0;
+      for (;;) {
+        let child = 2 * i + 1;
+        if (child >= values.length) {
+          break;
+        }
+        if (child + 1 < values.length && values[child + 1] < values[child]) {
+          child += 1;
+        }
+        if (values[child] >= last) {
+          break;
+        }
+        values[i] = values[child];
+        i = child;
+      }
+      values[i] = last;
+    }
+    return top;
   }
 }
 
