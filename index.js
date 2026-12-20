@@ -1,6 +1,7 @@
 #! /usr/bin/env node
 
 const YAML = require('yaml');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
@@ -55,14 +56,17 @@ function sortYamlFile(argv) {
 // 元の内容が失われ、YAML として読める途中までの内容が残ることがある。
 // シンボリックリンクはリンク先を置き換え、リンクそのものは残す。置き換え後のファイルは元のモードを引き継ぐ。
 // 所有者は引き継がない（一般のユーザーは所有者を変えられないため）。
-// 出力先がまだ無い場合と、通常ファイルでない場合（/dev/full など）は、置き換える元が無いため直接書く
+// 出力先がまだ無い場合と、通常ファイルでない場合（/dev/full など）は、置き換える元が無いため直接書く。
+// ハードリンクされたファイルは、置き換えると他の名前に反映されずリンクが切れるため、直接書く
 function writeFileAtomically(file, content) {
   let target;
   let mode;
   try {
     target = fs.realpathSync(file);
     const stat = fs.statSync(target);
-    if (stat.isFile()) {
+    if (stat.isFile() && stat.nlink === 1) {
+      // rename は置かれたディレクトリの権限で成否が決まるため、ファイル自体を書けるかを先に確かめ、読み取り専用のファイルを書き換えない
+      fs.accessSync(file, fs.constants.W_OK);
       mode = stat.mode & 0o7777;
     }
   } catch (error) {
@@ -76,9 +80,10 @@ function writeFileAtomically(file, content) {
     return;
   }
 
+  // 元の名前を含めないのは、名前の長さの上限に近いファイルでも一時ファイルを作れるようにするため
   const temp = path.join(
     path.dirname(target),
-    `.${path.basename(target)}.${process.pid}.tmp`,
+    `.yml-sorter.${process.pid}.${crypto.randomUUID()}.tmp`,
   );
   try {
     // wx は、同名の一時ファイルや、そこへ張られたシンボリックリンクを書き換えないため

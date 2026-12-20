@@ -1073,13 +1073,14 @@ describe('failure', () => {
 
   test('that overwriting keeps the mode of the input file', () => {
     const input = writeInput('mode.yml', 'b: 1\na: 2\n');
-    fs.chmodSync(input, 0o640);
+    // umask 022 で 644 に削られるモードにして、削られた分を chmod で戻していることを確かめる
+    fs.chmodSync(input, 0o664);
 
     const result = run(['--input', input]);
 
     expect(result.status).toBe(0);
     expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
-    expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
+    expect(fs.statSync(input).mode & 0o7777).toBe(0o664);
     expect(fs.readdirSync(tmpDir)).not.toContainEqual(
       expect.stringMatching(/\.tmp$/),
     );
@@ -1095,6 +1096,45 @@ describe('failure', () => {
     expect(result.status).toBe(0);
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(target, 'utf-8')).toBe('a: 2\nb: 1\n');
+  });
+
+  // root はファイルの書き込み権限に関わらず書けるため、確かめられない
+  const testAsNonRoot =
+    process.platform === 'win32' || process.getuid() === 0 ? test.skip : test;
+
+  testAsNonRoot('that a read-only input file is not overwritten', () => {
+    const content = 'b: 1\na: 2\n';
+    const input = writeInput('ro.yml', content);
+    fs.chmodSync(input, 0o444);
+
+    const result = run(['--input', input]);
+
+    expectFailure(result, `EACCES: permission denied, access '${input}'`);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+  });
+
+  test('that overwriting a hard-linked file keeps the link', () => {
+    const input = writeInput('hard.yml', 'b: 1\na: 2\n');
+    const other = `${tmpDir}/hard2.yml`;
+    fs.linkSync(input, other);
+
+    const result = run(['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(other, 'utf-8')).toBe('a: 2\nb: 1\n');
+    expect(fs.statSync(input).nlink).toBe(2);
+  });
+
+  test('that overwriting a file with a very long name works', () => {
+    const input = writeInput(
+      `${'a'.repeat(248)}.yml`.slice(-251),
+      'b: 1\na: 2\n',
+    );
+
+    const result = run(['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
   });
 
   test('that multiple documents exit with 1', () => {
