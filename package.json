@@ -7,6 +7,7 @@
     "yml-sorter": "index.js"
   },
   "main": "index.js",
+  "files": ["index.js"],
   "scripts": {
     "test": "jest test --no-cache",
     "test:watch": "jest --watch"
