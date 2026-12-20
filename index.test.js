@@ -1042,6 +1042,62 @@ describe('failure', () => {
     );
   });
 
+  // 書き込みの途中で失敗させるため、ulimit -f でファイルの大きさの上限を小さくする（sh の単位は 512 バイト）。
+  // 書き込みを fs.writeFileSync に戻すと、入力ファイルが切り詰められて落ちる
+  const testWithUlimit = process.platform === 'win32' ? test.skip : test;
+
+  testWithUlimit(
+    'that a write failing midway leaves the input file as it was',
+    () => {
+      const content = `${Array.from(
+        { length: 300 },
+        (_, i) => `k${String(i).padStart(3, '0')}: ${i}`,
+      )
+        .reverse()
+        .join('\n')}\n`;
+      const input = writeInput('big.yml', content);
+
+      const result = spawnSync('sh', [
+        '-c',
+        'ulimit -f 2; exec "$0" index.js --input "$1"',
+        process.execPath,
+        input,
+      ]);
+
+      expectFailure(result, `${input}: EFBIG: file too large, write`);
+      expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+      expect(fs.readdirSync(tmpDir).sort()).toEqual(
+        fs.readdirSync(examplesDir).concat('big.yml').sort(),
+      );
+    },
+  );
+
+  test('that overwriting keeps the mode of the input file', () => {
+    const input = writeInput('mode.yml', 'b: 1\na: 2\n');
+    fs.chmodSync(input, 0o640);
+
+    const result = run(['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
+    expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
+    expect(fs.readdirSync(tmpDir)).not.toContainEqual(
+      expect.stringMatching(/\.tmp$/),
+    );
+  });
+
+  test('that overwriting through a symlink replaces the target and keeps the link', () => {
+    const target = writeInput('target.yml', 'b: 1\na: 2\n');
+    const link = `${tmpDir}/link.yml`;
+    fs.symlinkSync('target.yml', link);
+
+    const result = run(['--input', link]);
+
+    expect(result.status).toBe(0);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(target, 'utf-8')).toBe('a: 2\nb: 1\n');
+  });
+
   test('that multiple documents exit with 1', () => {
     const content = 'b: 1\na: 2\n---\nd: 3\nc: 4\n';
     const input = writeInput('multi.yml', content);
