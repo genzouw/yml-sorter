@@ -11,13 +11,33 @@ It pins js-yaml 4.0.0, which has known vulnerabilities, and does not include the
 
 # Installation
 
-Install from this repository. Node.js 22 or later and git are required.
+Install from a clone of this repository. Node.js 22 or later and git are required.
 
-`npm install -g github:genzouw/yml-sorter`
+```sh
+git clone https://github.com/genzouw/yml-sorter.git
+cd yml-sorter
+npm ci --omit=dev
+npm install -g .
+```
 
-To update, run the same command again.
-`npm update -g` replaces this package with the original project's version 1.3.0 from npm, without any warning.
-If that happens, run the installation command above again.
+`npm install -g .` links the global `yml-sorter` command to the cloned directory, so keep that directory.
+If you delete or move it, the command stops working.
+`npm update -g` leaves this installation as it is, unless `install-links` is `true`.
+
+Do not set `install-links=true` before installing or while you use this installation. Check it with `npm config get install-links`.
+With it, `npm update -g` replaces this package with the original project's version 1.3.0 from npm.
+If it was set, remove it from your npmrc files or environment variables, and run `npm install -g .` in the cloned directory again.
+
+To update, run the following in the cloned directory.
+
+```sh
+git pull
+npm ci --omit=dev
+```
+
+Do not install with `npm install -g github:genzouw/yml-sorter`.
+`npm update -g` replaces a package installed that way with the original project's version 1.3.0 from npm, without any warning, and npm 12 refuses the command by default (`EALLOWGIT`).
+If you installed it that way, run the installation commands above to switch, even if it has already been replaced.
 
 `npm install -g yml-sorter` installs the original project's package from npm, not this repository.
 
