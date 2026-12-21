@@ -22,10 +22,11 @@ npm install -g .
 
 `npm install -g .` links the global `yml-sorter` command to the cloned directory, so keep that directory.
 If you delete or move it, the command stops working.
-`npm update -g` leaves this installation as it is.
+`npm update -g` leaves this installation as it is, unless `install-links` is `true`.
 
-If `npm config get install-links` prints `true`, remove that setting from your npmrc files or environment variables before installing.
+Do not set `install-links=true` before installing or while you use this installation. Check it with `npm config get install-links`.
 With it, `npm update -g` replaces this package with the original project's version 1.3.0 from npm.
+If it was set, remove it from your npmrc files or environment variables, and run `npm install -g .` in the cloned directory again.
 
 To update, run the following in the cloned directory.
 
