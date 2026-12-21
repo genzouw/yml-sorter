@@ -24,6 +24,9 @@ npm install -g .
 If you delete or move it, the command stops working.
 `npm update -g` leaves this installation as it is.
 
+If `npm config get install-links` prints `true`, remove that setting from your npmrc files or environment variables before installing.
+With it, `npm update -g` replaces this package with the original project's version 1.3.0 from npm.
+
 To update, run the following in the cloned directory.
 
 ```sh
