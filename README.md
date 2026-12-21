@@ -64,6 +64,10 @@ With love from 42.nl
   A YAML 1.1 reader reads it as the octal number 493, and a YAML 1.2 reader reads it as the decimal number 755.
   yml-sorter keeps it as written, so it means the same as before for both readers.
 - Anchors, aliases and merge keys (`<<: *base`).
+- An alias (`*base`) is never placed before its anchor (`&base`).
+  If the key order would put a key that contains an alias before a key that contains its anchor, the key with the anchor is moved forward.
+  yml-sorter takes the keys in key order, and writes first the key whose anchors are all written.
+  For example, in a docker-compose file that defines `x-common: &common` and uses `<<: *common` under `services`, `x-common` stays before `services`.
 
 Keys are compared as they are written (`1.10` is compared as `1.10`, not `1.1`), in the order of JavaScript's string comparison, so `B` comes before `a`.
 
@@ -83,8 +87,6 @@ yml-sorter prints an error and leaves the file unchanged in the following cases:
 - The input has more than one document.
 - The input is empty, or has only comments.
 - `--indent` is not a positive integer, such as `0` or `abc`.
-- Sorting would put an alias (`*base`) before its anchor (`&base`).
-  For example, a docker-compose file that defines `x-common: &common` and uses `<<: *common` under `services`.
 - The values after sorting would differ from the values before sorting, when read as YAML 1.1 (with merge keys resolved) or as YAML 1.2.
   For example, an anchor name is defined twice.
   yml-sorter checks this before it writes the file.
