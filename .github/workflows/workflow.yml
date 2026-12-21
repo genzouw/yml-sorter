@@ -27,7 +27,7 @@ jobs:
         env:
           CI: true
           TZ: Europe/Amsterdam
-      # README の手順（npm install -g）と同じく、同梱物から bin を作って実行できることを確かめる。
+      # 同梱物（npm pack の tarball）をインストールして bin を作り、実行できることを確かめる。
       # 作業ツリーの index.js を直接実行するテストでは、files や bin の破損を検出できない。
       # npm install -g は、同じジョブで npm pack した自身の tarball の検証が目的で、lockfile を迂回する
       # 第三者パッケージの導入ではないため、zizmor の adhoc-packages を run の行で抑止する。
