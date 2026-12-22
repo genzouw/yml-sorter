@@ -1,6 +1,11 @@
 name: Node.js CI
 
-on: [push]
+# 必須チェックにしてもマージを塞がないよう、pull_request には paths フィルタを付けない。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -45,3 +50,20 @@ jobs:
           test -x "$PREFIX/bin/yml-sorter"
           "$PREFIX/bin/yml-sorter" --version
           "$PREFIX/bin/yml-sorter" --input examples/simple.yml --dry-run
+
+  # build の context には matrix の Node.js の版が入り、版を変えるたびに名前が変わる。
+  # 必須チェックに指定できるよう、名前の変わらないジョブに結果をまとめる。
+  ci-gate:
+    name: CI gate
+    needs: build
+    # build が失敗・中断したときにスキップされると合格とみなされるため、必ず実行して結果を調べる。
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the result of the build job
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          echo "build: ${BUILD_RESULT}"
+          test "${BUILD_RESULT}" = "success"
