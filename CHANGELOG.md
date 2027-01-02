@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Node.js 22.12.0 or later is required.
+  1.4.0 allowed 22.0 to 22.11 in `engines`, but `yargs` 18 does not support them.
+
 ### Fixed
 
 - Overwriting a file keeps its group.
