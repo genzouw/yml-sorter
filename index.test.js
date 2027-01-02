@@ -1113,6 +1113,76 @@ describe('failure', () => {
     );
   });
 
+  // 新しいファイルのグループは、Linux では実行したユーザーの主グループ、macOS では置かれたディレクトリのグループになる。
+  // どちらとも違うグループに属していない環境では、引き継いだことを確かめられないため実行しない
+  const otherGroup = (process.getgroups?.() ?? []).find(
+    (gid) => gid !== process.getegid() && gid !== fs.statSync('.').gid,
+  );
+  const testWithOtherGroup = otherGroup === undefined ? test.skip : test;
+
+  testWithOtherGroup(
+    'that overwriting keeps the group of the input file',
+    () => {
+      const input = writeInput('group.yml', 'b: 1\na: 2\n');
+      fs.chownSync(input, -1, otherGroup);
+      // setgid ビットを付けて、chown に消された分を chmod で戻していることも確かめる
+      fs.chmodSync(input, 0o2750);
+
+      const result = run(['--input', input]);
+
+      expect(result.status).toBe(0);
+      expect(result.stderr.toString()).toBe('');
+      expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
+      expect(fs.statSync(input).gid).toBe(otherGroup);
+      expect(fs.statSync(input).mode & 0o7777).toBe(0o2750);
+    },
+  );
+
+  test('that overwriting goes on with a warning when changing the group is not permitted', () => {
+    const input = writeInput('group.yml', 'b: 1\na: 2\n');
+    fs.chmodSync(input, 0o640);
+    const { gid } = fs.statSync(input);
+
+    const result = runWithChown(failingChown('EPERM'), ['--input', input]);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr.toString()).toBe(
+      `${input}: warning: the group was not kept, because changing it to the original group (gid ${gid}) is not permitted\n`,
+    );
+    expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
+    expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
+  });
+
+  test('that another failure to change the group leaves the input file as it was', () => {
+    const content = 'b: 1\na: 2\n';
+    const input = writeInput('group.yml', content);
+
+    const result = runWithChown(failingChown('EINVAL'), ['--input', input]);
+
+    expectFailure(result, `EINVAL: chown '${fs.realpathSync(input)}'`);
+    expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+    expect(fs.readdirSync(tmpDir)).not.toContainEqual(
+      expect.stringMatching(/\.tmp$/),
+    );
+  });
+
+  test('that only the owner can read the temporary file until its group is changed', () => {
+    const input = writeInput('group.yml', 'b: 1\na: 2\n');
+    fs.chmodSync(input, 0o640);
+
+    const result = runWithChown(
+      `(path) => {
+        const { mode } = require('node:fs').statSync(path);
+        console.log((mode & 0o7777).toString(8));
+      }`,
+      ['--input', input],
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.stdout.toString()).toBe('600\n');
+    expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
+  });
+
   test('that overwriting through a symlink replaces the target and keeps the link', () => {
     const target = writeInput('target.yml', 'b: 1\na: 2\n');
     const link = `${tmpDir}/link.yml`;
@@ -1206,6 +1276,29 @@ describe('failure', () => {
 
   function run(args) {
     return spawnSync(process.execPath, ['index.js', ...args]);
+  }
+
+  // fs.chownSync を、渡した関数のソースに差し替えて実行する。
+  // 一般のユーザーは、自分が属していないグループのファイルを用意できず、chown を実際に失敗させられないため
+  function runWithChown(chown, args) {
+    const preload = `${tmpDir}/chown.js`;
+    fs.writeFileSync(preload, `require('node:fs').chownSync = ${chown};\n`);
+    return spawnSync(process.execPath, [
+      '--require',
+      preload,
+      'index.js',
+      ...args,
+    ]);
+  }
+
+  // Node.js の fs のエラーと同じく、code と path を持ち、message にパスを含むエラーを投げる
+  function failingChown(code) {
+    return `(path) => {
+      throw Object.assign(new Error(\`${code}: chown '\${path}'\`), {
+        code: '${code}',
+        path,
+      });
+    }`;
   }
 
   // 終了コードが 1 で、標準エラー出力が要約の 1 行だけ（スタックトレースを含まない）であることを確かめる

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Overwriting a file keeps its group.
+  1.4.0 changed it to the group of a newly created file.
+  If changing the group is not permitted, yml-sorter prints a warning to stderr and still overwrites the file (see [Exit status](README.md#exit-status)).
+
 ## [1.4.0] - 2027-01-02
 
 This version is not published to npm.

@@ -127,6 +127,10 @@ For example, a file with 20,000 aliases takes several seconds.
 
 yml-sorter exits with 0 when it has sorted the file, or printed the result with `--dry-run`.
 
+When it overwrites a file, it keeps the mode and the group of the file, but not the owner.
+If changing the group is not permitted (`EPERM`), such as when you are not in the group, it still overwrites the file and exits with 0, and prints a warning to stderr.
+The file then has the group of a newly created file and the same mode, so the users in the original group may no longer be able to read it.
+
 It exits with 1 and prints the reason to stderr in the following cases:
 
 - The input is not valid YAML.
