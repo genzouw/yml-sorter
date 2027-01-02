@@ -131,6 +131,8 @@ When it overwrites a file, it keeps the mode and the group of the file, but not 
 If changing the group is not permitted (`EPERM`), such as when you are not in the group, it still overwrites the file and exits with 0, and prints a warning to stderr.
 The file then has the group of a newly created file and the same mode, so the users in the original group may no longer be able to read it.
 The users in the new group may become able to read it, even if they could not before.
+In a user namespace, such as a rootless container, a group that is not mapped is shown as 65534 (`nogroup`).
+yml-sorter cannot tell it from the real group 65534, so if 65534 is mapped, the file may get that group without a warning.
 
 It exits with 1 and prints the reason to stderr in the following cases:
 
@@ -138,7 +140,7 @@ It exits with 1 and prints the reason to stderr in the following cases:
 - The input file does not exist, or cannot be read.
 - The output file cannot be written.
 - The group of the file cannot be changed when overwriting it, for a reason other than `EPERM`.
-  For example, the group is not mapped in the user namespace (`EINVAL`).
+  For example, neither the group nor 65534 is mapped in the user namespace (`EINVAL`).
 - The input has more than one document.
 - The input is empty, or has only comments.
 - Another case in [Inputs that yml-sorter does not write](#inputs-that-yml-sorter-does-not-write) applies.
