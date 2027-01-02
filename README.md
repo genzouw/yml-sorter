@@ -11,7 +11,7 @@ It pins js-yaml 4.0.0, which has known vulnerabilities, and does not include the
 
 # Installation
 
-Install from a clone of this repository. Node.js 22 or later and git are required.
+Install from a clone of this repository. Node.js 22.12.0 or later and git are required.
 
 ```sh
 git clone https://github.com/genzouw/yml-sorter.git

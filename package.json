@@ -24,7 +24,7 @@
   "keywords": ["yml", "sort", "alphabetically"],
   "author": "Maarten Hus",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "dependencies": {
     "yaml": "2.9.1",
