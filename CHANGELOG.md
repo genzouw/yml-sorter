@@ -71,7 +71,7 @@ Although only the minor version was raised, it has breaking changes, marked belo
 
 - Option to pass in indentation size via --indent
 
-## [1.0.0] - 2017-10-31
+## [1.0.0] - 2017-11-29
 
 ### Added
 
