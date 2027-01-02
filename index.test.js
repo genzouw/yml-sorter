@@ -1140,8 +1140,11 @@ describe('failure', () => {
 
   test('that overwriting goes on with a warning when changing the group is not permitted', () => {
     const input = writeInput('group.yml', 'b: 1\na: 2\n');
+    // 警告に出るグループを、statSync で調べずに決めておく。
+    // 同じファイルを statSync の後に readFileSync で読むと、CodeQL の js/file-system-race が検出するため
+    const gid = process.getegid();
+    fs.chownSync(input, -1, gid);
     fs.chmodSync(input, 0o640);
-    const { gid } = fs.statSync(input);
 
     const result = runWithChown(failingChown('EPERM'), ['--input', input]);
 
