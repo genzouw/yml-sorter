@@ -136,6 +136,8 @@ It exits with 1 and prints the reason to stderr in the following cases:
 - The input is not valid YAML.
 - The input file does not exist, or cannot be read.
 - The output file cannot be written.
+- The group of the file cannot be changed when overwriting it, for a reason other than `EPERM`.
+  For example, the group is not mapped in the user namespace (`EINVAL`).
 - The input has more than one document.
 - The input is empty, or has only comments.
 - Another case in [Inputs that yml-sorter does not write](#inputs-that-yml-sorter-does-not-write) applies.
