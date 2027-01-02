@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Overwriting a file keeps its group.
   1.4.0 changed it to the group of a newly created file.
-  If changing the group is not permitted, yml-sorter prints a warning to stderr and still overwrites the file (see [Exit status](README.md#exit-status)).
+  If changing the group is not permitted (`EPERM`), yml-sorter prints a warning to stderr and still overwrites the file (see [Exit status](README.md#exit-status)).
   If it fails to change the group for another reason, yml-sorter exits with 1 and does not change the file.
 
 ## [1.4.0] - 2027-01-02

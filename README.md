@@ -128,7 +128,7 @@ For example, a file with 20,000 aliases takes several seconds.
 yml-sorter exits with 0 when it has sorted the file, or printed the result with `--dry-run`.
 
 When it overwrites a file, it keeps the mode and the group of the file, but not the owner.
-If changing the group is not permitted (`EPERM`), such as when you are not in the group, it still overwrites the file and exits with 0, and prints a warning to stderr.
+If changing the group is not permitted (`EPERM`), such as when you are not in the group of a local file, it still overwrites the file and exits with 0, and prints a warning to stderr.
 The file then has the group of a newly created file and the same mode, so the users in the original group may no longer be able to read it.
 The users in the new group may become able to read it, even if they could not before.
 In a user namespace, such as a rootless container, a group that is not mapped is shown as 65534 (`nogroup`).
@@ -141,6 +141,7 @@ It exits with 1 and prints the reason to stderr in the following cases:
 - The output file cannot be written.
 - The group of the file cannot be changed when overwriting it, for a reason other than `EPERM`.
   For example, neither the group nor 65534 is mapped in the user namespace, and a new file gets a mapped group (`EINVAL`).
+  On sshfs, this can also happen when you are not in the group (`EACCES`).
 - The input has more than one document.
 - The input is empty, or has only comments.
 - Another case in [Inputs that yml-sorter does not write](#inputs-that-yml-sorter-does-not-write) applies.
