@@ -38,6 +38,11 @@ Although only the minor version was raised, it has breaking changes, marked belo
   1.3.0 renamed the anchors and expanded the merge keys.
 - A failure while overwriting a file no longer leaves it truncated, except for hard-linked files.
 
+### Security
+
+- yml-sorter no longer depends on `js-yaml`.
+  1.3.0 pins `js-yaml` 4.0.0, which has known vulnerabilities, such as [CVE-2025-64718](https://github.com/advisories/GHSA-mh29-5h37-fv8m).
+
 ## [1.3.0] - 2021-04-12
 
 ### Chore
