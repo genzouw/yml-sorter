@@ -24,6 +24,8 @@ Although only the minor version was raised, it has breaking changes, marked belo
   `js-yaml` was replaced with `yaml` for this.
   Some whitespace may still change (see [What is kept](README.md#what-is-kept)).
 - Keys are compared as they are written, so `1.10` is compared as `1.10`, not `1.1`.
+- A key that contains an anchor is moved before the keys that contain its aliases, even if the key order is different (see [What is kept](README.md#what-is-kept)).
+  1.3.0 always wrote the keys in key order.
 - Updated `yargs` from 16 to 18.
 
 ### Fixed
