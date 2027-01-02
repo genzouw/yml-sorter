@@ -1100,7 +1100,8 @@ describe('failure', () => {
 
   test('that overwriting keeps the mode of the input file', () => {
     const input = writeInput('mode.yml', 'b: 1\na: 2\n');
-    // umask 022 で 644 に削られるモードにして、削られた分を chmod で戻していることを確かめる
+    // 一時ファイルは 0600 で作られる。元のモードを、作るときでなく chmod で付けていることを確かめるため、
+    // umask 022 で削られるモードにする
     fs.chmodSync(input, 0o664);
 
     const result = run(['--input', input]);
@@ -1125,7 +1126,7 @@ describe('failure', () => {
     () => {
       const input = writeInput('group.yml', 'b: 1\na: 2\n');
       fs.chownSync(input, -1, otherGroup);
-      // setgid ビットを付けて、chown に消された分を chmod で戻していることも確かめる
+      // chown は setgid ビットを消すことがあるため、モードをグループの後に設定していることも確かめる
       fs.chmodSync(input, 0o2750);
 
       const result = run(['--input', input]);
