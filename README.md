@@ -128,6 +128,8 @@ For example, a file with 20,000 aliases takes several seconds.
 yml-sorter exits with 0 when it has sorted the file, or printed the result with `--dry-run`.
 
 When it overwrites a file, it keeps the mode and the group of the file, but not the owner.
+It does not keep the ACL of the file.
+On Linux, the group permission shown in the mode of a file with an ACL is the ACL mask, so the group may get permissions that the ACL did not give it.
 If changing the group is not permitted (`EPERM`), such as when you are not in the group of a local file, it still overwrites the file and exits with 0, and prints a warning to stderr.
 The file then has the group of a newly created file and the same mode, so the users in the original group may no longer be able to read it.
 The users in the new group may become able to read it, even if they could not before.
