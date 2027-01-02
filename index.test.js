@@ -1138,52 +1138,73 @@ describe('failure', () => {
     },
   );
 
-  test('that overwriting goes on with a warning when changing the group is not permitted', () => {
+  // グループが元と同じなら chown を呼ばないため、差し替えた chown が呼ばれるように、グループを変えておく
+  testWithOtherGroup(
+    'that overwriting goes on with a warning when changing the group is not permitted',
+    () => {
+      const input = writeInput('group.yml', 'b: 1\na: 2\n');
+      fs.chownSync(input, -1, otherGroup);
+      fs.chmodSync(input, 0o640);
+
+      const result = runWithChown(failingChown('EPERM'), ['--input', input]);
+
+      expect(result.status).toBe(0);
+      expect(result.stderr.toString()).toBe(
+        `${input}: warning: the group was not kept, because changing it to the original group (gid ${otherGroup}) is not permitted\n`,
+      );
+      expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
+      expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
+    },
+  );
+
+  testWithOtherGroup(
+    'that another failure to change the group leaves the input file as it was',
+    () => {
+      const content = 'b: 1\na: 2\n';
+      const input = writeInput('group.yml', content);
+      fs.chownSync(input, -1, otherGroup);
+
+      const result = runWithChown(failingChown('EINVAL'), ['--input', input]);
+
+      expectFailure(result, `EINVAL: chown '${fs.realpathSync(input)}'`);
+      expect(fs.readFileSync(input, 'utf-8')).toBe(content);
+      expect(fs.readdirSync(tmpDir)).not.toContainEqual(
+        expect.stringMatching(/\.tmp$/),
+      );
+    },
+  );
+
+  testWithOtherGroup(
+    'that only the owner can read the temporary file until its group is changed',
+    () => {
+      const input = writeInput('group.yml', 'b: 1\na: 2\n');
+      fs.chownSync(input, -1, otherGroup);
+      fs.chmodSync(input, 0o640);
+
+      const result = runWithChown(
+        `(path) => {
+          const { mode } = require('node:fs').statSync(path);
+          console.log((mode & 0o7777).toString(8));
+        }`,
+        ['--input', input],
+      );
+
+      expect(result.status).toBe(0);
+      expect(result.stdout.toString()).toBe('600\n');
+      expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
+    },
+  );
+
+  // setgid の付いたディレクトリでは、新しいファイルが初めから元のグループになる。そのグループがユーザー名前空間に
+  // 対応付けられていないと、同じグループへの chown も失敗する。chown の失敗で、この状態を再現する
+  test('that overwriting does not change the group when it is already the same', () => {
     const input = writeInput('group.yml', 'b: 1\na: 2\n');
-    // 警告に出るグループを、statSync で調べずに決めておく。
-    // 同じファイルを statSync の後に readFileSync で読むと、CodeQL の js/file-system-race が検出するため
-    const gid = process.getegid();
-    fs.chownSync(input, -1, gid);
-    fs.chmodSync(input, 0o640);
 
     const result = runWithChown(failingChown('EPERM'), ['--input', input]);
 
     expect(result.status).toBe(0);
-    expect(result.stderr.toString()).toBe(
-      `${input}: warning: the group was not kept, because changing it to the original group (gid ${gid}) is not permitted\n`,
-    );
+    expect(result.stderr.toString()).toBe('');
     expect(fs.readFileSync(input, 'utf-8')).toBe('a: 2\nb: 1\n');
-    expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
-  });
-
-  test('that another failure to change the group leaves the input file as it was', () => {
-    const content = 'b: 1\na: 2\n';
-    const input = writeInput('group.yml', content);
-
-    const result = runWithChown(failingChown('EINVAL'), ['--input', input]);
-
-    expectFailure(result, `EINVAL: chown '${fs.realpathSync(input)}'`);
-    expect(fs.readFileSync(input, 'utf-8')).toBe(content);
-    expect(fs.readdirSync(tmpDir)).not.toContainEqual(
-      expect.stringMatching(/\.tmp$/),
-    );
-  });
-
-  test('that only the owner can read the temporary file until its group is changed', () => {
-    const input = writeInput('group.yml', 'b: 1\na: 2\n');
-    fs.chmodSync(input, 0o640);
-
-    const result = runWithChown(
-      `(path) => {
-        const { mode } = require('node:fs').statSync(path);
-        console.log((mode & 0o7777).toString(8));
-      }`,
-      ['--input', input],
-    );
-
-    expect(result.status).toBe(0);
-    expect(result.stdout.toString()).toBe('600\n');
-    expect(fs.statSync(input).mode & 0o7777).toBe(0o640);
   });
 
   test('that overwriting through a symlink replaces the target and keeps the link', () => {
