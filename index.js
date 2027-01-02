@@ -54,13 +54,16 @@ function sortYamlFile(argv) {
 // 既存の通常ファイルへは、同じディレクトリの一時ファイルに書いてから rename で置き換える。
 // fs.writeFileSync は開いた時点で中身を切り詰めるため、書き込みの途中で失敗する（ENOSPC など）と、
 // 元の内容が失われ、YAML として読める途中までの内容が残ることがある。
-// シンボリックリンクはリンク先を置き換え、リンクそのものは残す。置き換え後のファイルは元のモードを引き継ぐ。
+// シンボリックリンクはリンク先を置き換え、リンクそのものは残す。置き換え後のファイルは元のモードとグループを引き継ぐ。
+// 新しいファイルのグループが元と違うときだけ変える。実行したユーザーが属していないなどの理由で変えられないとき
+// （EPERM）は、警告を出して上書きを続ける。
 // 所有者は引き継がない（一般のユーザーは所有者を変えられないため）。
 // 出力先がまだ無い場合と、通常ファイルでない場合（/dev/full など）は、置き換える元が無いため直接書く。
 // ハードリンクされたファイルは、置き換えると他の名前に反映されずリンクが切れるため、直接書く
 function writeFileAtomically(file, content) {
   let target;
   let mode;
+  let gid;
   try {
     target = fs.realpathSync(file);
     const stat = fs.statSync(target);
@@ -68,6 +71,7 @@ function writeFileAtomically(file, content) {
       // rename は置かれたディレクトリの権限で成否が決まるため、ファイル自体を書けるかを先に確かめ、読み取り専用のファイルを書き換えない
       fs.accessSync(file, fs.constants.W_OK);
       mode = stat.mode & 0o7777;
+      gid = stat.gid;
     }
   } catch (error) {
     // 出力先が無いときだけ直接書く。それ以外（ELOOP など）は、書き込みを試す前に失敗させる
@@ -85,10 +89,13 @@ function writeFileAtomically(file, content) {
     path.dirname(target),
     `.yml-sorter.${process.pid}.${crypto.randomUUID()}.tmp`,
   );
+  let groupKept;
   try {
-    // wx は、同名の一時ファイルや、そこへ張られたシンボリックリンクを書き換えないため
-    fs.writeFileSync(temp, content, { flag: 'wx', mode });
-    // umask に削られた分を戻す
+    // wx は、同名の一時ファイルや、そこへ張られたシンボリックリンクを書き換えないため。
+    // 0600 で作るのは、元のグループを設定する前に、別のグループの利用者に読まれないようにするため
+    fs.writeFileSync(temp, content, { flag: 'wx', mode: 0o600 });
+    // chown は setuid・setgid ビットを消すことがあるため、モードはグループの後に設定する
+    groupKept = changeGroup(temp, gid);
     fs.chmodSync(temp, mode);
     fs.renameSync(temp, target);
   } catch (error) {
@@ -97,6 +104,32 @@ function writeFileAtomically(file, content) {
     if (error instanceof Error && error.path === temp) {
       error.path = target;
       error.message = error.message.replaceAll(temp, target);
+    }
+    throw error;
+  }
+
+  // 書き込みに失敗したときに、グループが変わったと伝えないよう、置き換えた後に出す
+  if (!groupKept) {
+    console.error(
+      `${file}: warning: the group was not kept, because changing it to the original group (gid ${gid}) is not permitted`,
+    );
+  }
+}
+
+// ファイルのグループを gid にする。権限が無くて変えられないとき（EPERM）だけ false を返し、それ以外の失敗は投げる。
+// 初めから gid のとき（setgid の付いたディレクトリなど）は chown を呼ばない。ユーザー名前空間に対応付けの無い
+// グループへの chown は、同じグループへの変更でも失敗するため。対応付けの無いグループはどれも同じ gid に見えるので、
+// 別のグループでも呼ばないことがある
+function changeGroup(file, gid) {
+  if (fs.statSync(file).gid === gid) {
+    return true;
+  }
+  try {
+    fs.chownSync(file, -1, gid);
+    return true;
+  } catch (error) {
+    if (error.code === 'EPERM') {
+      return false;
     }
     throw error;
   }
