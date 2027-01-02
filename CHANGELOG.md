@@ -18,7 +18,7 @@ Although only the minor version was raised, it has breaking changes, marked belo
   1.3.0 printed the error and exited with 0.
 - **Breaking:** yml-sorter prints an error and does not write the file when the input is empty or has only comments, when `--indent` is not a positive integer, or when it cannot confirm that sorting keeps the values.
   See [Inputs that yml-sorter does not write](README.md#inputs-that-yml-sorter-does-not-write) for all the cases.
-- **Breaking:** Overwriting a file needs write permission on its directory, and does not keep the owner of the file.
+- **Breaking:** Overwriting a file needs write permission on its directory, and does not keep the owner or the group of the file.
   Hard-linked files are still written in place.
 - yml-sorter reorders the keys in the syntax tree, instead of loading the values and writing the whole file again.
   `js-yaml` was replaced with `yaml` for this.
